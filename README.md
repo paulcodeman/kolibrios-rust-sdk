@@ -1,93 +1,48 @@
-# Rust Library for KolibriOS
+# KolibriOS Rust SDK
 
-Welcome to the Rust library for [KolibriOS](https://kolibrios.org/), a lightweight and fast open-source operating system. This library provides Rust developers with tools and abstractions to build applications for KolibriOS, leveraging Rust's safety and performance.
+Experimental Rust library and examples for KolibriOS. The Cargo package is named
+`kos`; the repository slug is `kolibrios-rust-sdk`. Low-level bindings and custom
+target support are under development, and a successful build does not establish
+that every syscall or application works correctly.
 
-## Features
+## Structure
 
-- **Safe and idiomatic Rust APIs** for KolibriOS system calls and functionality.
-- **Easy integration** with existing KolibriOS development workflows.
-- **Cargo-based build system** for streamlined compilation and binary generation.
-- **Example-driven development** with sample applications to get started quickly.
+- [src/](src/) — bindings, allocation, modules and syscall assembly.
+- [examples/](examples/) — examples declared in [Cargo.toml](Cargo.toml).
+- [i686-kolibri.json](i686-kolibri.json) and [link.x](link.x) — target and linker layout.
+- [build.rs](build.rs) — invokes FASM and tracks assembly/linker inputs.
+- [Makefile.toml](Makefile.toml) — cargo-make build and binary-export tasks.
+- [test/](test/) — additional experimental source snippets.
 
-## Prerequisites
+## Build
 
-To build and use this library, ensure you have the following tools installed:
-
-- **Rust Toolchain**: Install Rust via [rustup](https://rustup.rs/).
-- **cargo-binutils**: Required for binary manipulation. Install it with:
-  ```bash
-  cargo install cargo-binutils
-  ```
-- **llvm-tools-preview**: Required for additional Rust tooling. Install it with:
-  ```bash
-  rustup component add llvm-tools-preview
-  ```
-- **FASM (Flat Assembler)**: A working installation of [FASM](https://flatassembler.net/) is required for assembling KolibriOS binaries.
-- **cargo-make**: Used for managing build tasks. Install it with:
-  ```bash
-  cargo install cargo-make
-  ```
-
-## Building the Library
-
-Once the prerequisites are installed, building the library and examples is straightforward. To compile an example application and produce a ready-to-use binary in the project root, run:
-
-```bash
-cargo make --profile production example <example_name>
+```sh
+git clone https://github.com/paulcodeman/kolibrios-rust-sdk.git
+cd kolibrios-rust-sdk
 ```
 
-Replace `<example_name>` with the name of the example you want to build (e.g., `hwa`). The resulting binary will be compatible with KolibriOS.
+The repository selects nightly Rust through `rust-toolchain`. Its custom target
+uses `build-std` for `core` and `alloc`, so the Rust source component is required.
+FASM must be on PATH; `cargo-make`, `cargo-binutils` and LLVM tools are needed by
+the example export task. With the selected nightly toolchain installed:
 
-## Examples
-
-The repository includes several example applications to demonstrate the library's capabilities. To explore them:
-
-1. Navigate to the `examples/` directory.
-2. Check the available examples (e.g., `bf`, `hwa`).
-3. Build an example using the command above.
-
-For instance, to build and run the `hwa` example:
-
-```bash
+```sh
+rustup component add rust-src llvm-tools-preview
+cargo install cargo-make cargo-binutils
 cargo make --profile production example hwa
 ```
 
-The binary will be generated in the project root, ready to be run on KolibriOS.
+This is the task defined in `Makefile.toml`; it exports `hwa.kex` in the repository
+root through `cargo objcopy`. Other declared examples include `console`, `dark`
+and `fs_demo`. Toolchain versions and custom-target support may require matching
+the development environment. Building or running KolibriOS binaries was not part
+of the documentation update.
 
-## Getting Started
+## Contributions and licensing
 
-1. **Clone the Repository**:
-   ```bash
-   git clone https://github.com/paulcodeman/rust-kolibrios.git
-   cd rust-kolibrios
-   ```
+Use this repository's [issues](https://github.com/paulcodeman/kolibrios-rust-sdk/issues)
+and pull requests. The package name, example names and authors in Cargo metadata
+are retained for compatibility.
 
-2. **Install Dependencies**: Follow the [Prerequisites](#prerequisites) section to set up your environment.
-
-3. **Build an Example**: Use the `cargo make` command to build an example, as described in [Building the Library](#building-the-library).
-
-4. **Run on KolibriOS**: Copy the generated binary to a KolibriOS environment (e.g., via a floppy disk image or emulator) and execute it.
-
-## Contributing
-
-Contributions are welcome! Whether you're fixing bugs, adding new features, or improving documentation, your help is appreciated. To contribute:
-
-1. Fork the repository.
-2. Create a feature branch (`git checkout -b feature/your-feature`).
-3. Commit your changes (`git commit -m "Add your feature"`).
-4. Push to the branch (`git push origin feature/your-feature`).
-5. Open a pull request.
-
-Please read our [Contributing Guidelines](CONTRIBUTING.md) for more details (create this file if it doesn’t exist).
-
-## License
-
-This project is licensed under the [MIT License](LICENSE). See the LICENSE file for details.
-
-## Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=paulcodeman/rust-kolibrios&type=Date)](https://star-history.com/#paulcodeman/rust-kolibrios&Date)
-
-## Support
-
-If you encounter issues or have questions, feel free to open an issue on the [GitHub Issues page](https://github.com/paulcodeman/rust-kolibrios/issues). You can also reach out to the community via [KolibriOS forums](https://board.kolibrios.org/) or check the [Rust community](https://www.rust-lang.org/community) for additional support.
+The original README declares MIT. A standalone license file is not present in
+the tracked tree; this documentation update does not add or change a license.
