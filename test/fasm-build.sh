@@ -13,7 +13,7 @@ cd "$tmp/project"
 
 "$tmp/build-script" > "$tmp/success.log"
 test -s "$OUT_DIR/libsyscalls.a"
-test ! -e "$OUT_DIR/libsyscalls.a.tmp"
+test ! -e "$OUT_DIR/fasm-work/libsyscalls.a.tmp"
 grep -Fq "cargo:rustc-link-search=$OUT_DIR" "$tmp/success.log"
 cp src/syscalls.S "$tmp/good.S"
 cp "$OUT_DIR/libsyscalls.a" "$tmp/good.a"
@@ -54,6 +54,6 @@ expect_failure 'fasm did not produce a nonempty file' "$tmp/bin"
 
 "$tmp/build-script" > "$tmp/recovered.log"
 cmp "$tmp/good.a" "$OUT_DIR/libsyscalls.a"
-test ! -e "$OUT_DIR/libsyscalls.a.tmp"
+test ! -e "$OUT_DIR/fasm-work/libsyscalls.a.tmp"
 grep -Fq "cargo:rustc-link-search=$OUT_DIR" "$tmp/recovered.log"
 echo 'FASM: success, stale input, launch failure, partial/missing/empty output, and recovery checked.'
