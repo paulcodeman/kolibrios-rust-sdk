@@ -38,6 +38,11 @@ and `fs_demo`. Toolchain versions and custom-target support may require matching
 the development environment. Building or running KolibriOS binaries was not part
 of the documentation update.
 
+To check only the FASM build script on a POSIX host, without building the
+KolibriOS target, run `sh test/fasm-build.sh` with host `rustc` and FASM
+available. An assembler failure stops Cargo before linking; the build does
+not reuse the previous syscall object.
+
 ## Contributions and licensing
 
 Use this repository's [issues](https://github.com/paulcodeman/kolibrios-rust-sdk/issues)
