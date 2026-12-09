@@ -19,7 +19,34 @@ jobs:
           path: target/kex/*.kex
           if-no-files-found: error
 
+  # Build the official Win32 console binary from pinned source. CI is
+  # independent of the availability of the upstream binary download server.
+  fasm-windows-bootstrap:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y fasm
+      - name: Build Windows FASM from upstream 1.73.35
+        run: |
+          git init upstream
+          git -C upstream fetch --depth 1 https://github.com/tgrysztar/fasm.git 225ce90e81e69877ab42505f7713e3d3fd531d42
+          git -C upstream checkout --detach FETCH_HEAD
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          for p in Path("upstream/SOURCE").rglob("*"):
+              if p.is_file():
+                  out = Path("fasm-build") / str(p.relative_to("upstream")).lower()
+                  out.parent.mkdir(parents=True, exist_ok=True)
+                  out.write_bytes(p.read_bytes())
+          PYCODE
+          (cd fasm-build/source/win32 && fasm fasm.asm ../../../FASM.EXE)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fasm-windows-bootstrap
+          path: FASM.EXE
+          if-no-files-found: error
+
   windows-native:
+    needs: fasm-windows-bootstrap
     name: Native Windows build
     runs-on: windows-2022
     defaults:
@@ -30,19 +57,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: "Rust SDK checkout"
-      - name: Fetch and verify official Windows FASM
+      - uses: actions/download-artifact@v4
+        with:
+          name: fasm-windows-bootstrap
+          path: "Rust SDK checkout/.fasm-bootstrap"
+      - name: Point Windows at the bootstrapped console FASM
         run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'fasmw17335.zip'
-          $dest = Join-Path $env:RUNNER_TEMP 'Kolibri FASM'
-          Invoke-WebRequest 'https://flatassembler.net/fasmw17335.zip' -OutFile $zip
-          $sha = (Get-FileHash $zip -Algorithm SHA256).Hash
-          if ($sha -ne '8ef871b369638f63d2df475a64e9f574da06b601db5a3fcb8c12654b7bcf5e81') {
-            throw "Unexpected Windows FASM archive SHA256: $sha"
-          }
-          Expand-Archive -LiteralPath $zip -DestinationPath $dest
-          $fasm = Get-ChildItem -LiteralPath $dest -Recurse -File -Filter 'FASM.EXE' | Select-Object -First 1
-          if (!$fasm) { throw 'FASM.EXE is missing from the archive' }
-          "FASM=$($fasm.FullName)" >> $env:GITHUB_ENV
+          $fasm = (Resolve-Path '.fasm-bootstrap/FASM.EXE').Path
+          "FASM=$fasm" >> $env:GITHUB_ENV
       - run: rustup show
       - run: python tools/build_kex.py --locked
       - run: python tools/build_kex.py --locked --debug --out-dir target/kex-debug
