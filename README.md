@@ -120,9 +120,12 @@ a time; this SDK is not a drop-in `std` port.
 
 ## Native compiler experiment
 
-[Run the upstream Rust tokenizer inside KolibriOS](ports/rustc-native/).
-This is an experimental std and lexer milestone, not a native rustc
-release. Normal cross-compilation is unchanged.
+[Experimental native compiler and linker MVP](ports/rustc-native/mvp/):
+a freestanding Rust sample compiles, links and runs in stock KolibriOS
+without a host compiler or linker during the guest run. Normal SDK
+cross-compilation is unchanged.
+
+[Earlier std and upstream tokenizer experiment](ports/rustc-native/).
 
 ## Contributions and licensing
 

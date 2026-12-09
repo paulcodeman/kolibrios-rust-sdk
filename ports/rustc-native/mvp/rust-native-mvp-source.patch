@@ -1,0 +1,2069 @@
+--- a/compiler/rustc/Cargo.toml
++++ b/compiler/rustc/Cargo.toml
+@@ -22,8 +22,10 @@
+ 
+ # Pin these to avoid pulling in a package with a binary blob
+ # <https://github.com/rust-lang/rust/pull/136395#issuecomment-2692769062>
++[target.'cfg(any(target_os = "wasi", target_os = "kolibrios"))'.dependencies]
++getrandom = "=0.3.3"
++
+ [target.'cfg(target_os = "wasi")'.dependencies]
+-getrandom = "=0.3.3"
+ wasi = "=0.14.2"
+ 
+ 
+--- a/compiler/rustc/src/main.rs
++++ b/compiler/rustc/src/main.rs
+@@ -33,6 +33,98 @@
+ // for an example of how to do so.
+ rustc_driver::override_c_allocator_in_binary!();
+ 
++#[cfg(not(target_os = "kolibrios"))]
+ fn main() -> ExitCode {
+     rustc_driver::main()
+ }
++
++#[cfg(target_os = "kolibrios")]
++fn main() -> ExitCode {
++    std::panic::set_hook(Box::new(|err| eprintln!("RUSTC PANIC: {err}")));
++    println!("UPSTREAM DRIVER: START");
++    let mut callbacks = rustc_driver::TimePassesCallbacks::default();
++    let mut args = vec!["rustc".into()];
++    unsafe extern "C" { static __kos_params: [u8; 256]; }
++    // KEX loader writes the bounded parameter buffer before startup.
++    let params = unsafe { &__kos_params };
++    let Some(end) = params.iter().position(|&b| b == 0) else {
++        eprintln!("rustc: invalid unterminated launch parameters");
++        return ExitCode::FAILURE;
++    };
++    let Ok(input) = std::str::from_utf8(&params[..end]) else {
++        eprintln!("rustc: launch parameters must be UTF-8");
++        return ExitCode::FAILURE;
++    };
++    let mut quote = None;
++    let mut value = String::new();
++    let mut started = false;
++    for ch in input.chars() {
++        match (quote, ch) {
++            (Some(q), c) if q == c => quote = None,
++            (Some(_), c) => value.push(c),
++            (None, c @ ('"' | '\'')) => { quote = Some(c); started = true; }
++            (None, c) if c.is_ascii_whitespace() => {
++                if started { args.push(std::mem::take(&mut value)); started = false; }
++            }
++            (None, c) => { value.push(c); started = true; }
++        }
++    }
++    if quote.is_some() {
++        eprintln!("rustc: unterminated quoted argument");
++        return ExitCode::FAILURE;
++    }
++    if started { args.push(value); }
++    if args.len() == 1 { args.push("--version".into()); }
++    println!("RUSTC ARGS: {args:?}");
++    if let Some(target) = args.windows(2).find(|arg| arg[0] == "--target") {
++        use std::io::Read;
++        if let Ok(mut f) = std::fs::File::open(&target[1]) {
++            let mut first = [0; 1024];
++            let stat = f.metadata().map(|m| m.len());
++            let read = f.read(&mut first);
++            println!("TARGET: size {stat:?}, first read {read:?}");
++            if let Ok(n) = read {
++                let show = [0, 1, n.saturating_sub(2), n.saturating_sub(1)];
++                println!("TARGET: edge bytes {:?}", show.map(|k| first[k]));
++            }
++            println!("TARGET: read_to_string {:?}", std::fs::read_to_string(&target[1]).map(|s| s.len()));
++        }
++    }
++    rustc_driver::compiler_entrypoint(&args, &mut callbacks);
++    println!("UPSTREAM DRIVER: RETURNED");
++    ExitCode::SUCCESS
++}
++
++#[cfg(target_os = "kolibrios")]
++core::arch::global_asm!(
++    ".global _start",
++    "_start:",
++    "cld",
++    "and esp, -16",
++    // LLVM C++ initializers can allocate before Rust's lang_start runs.
++    "mov eax, 68",
++    "mov ebx, 11",
++    "int 0x40",
++    "lea esi, [__kos_init_array_start]",
++    "lea edi, [__kos_init_array_end]",
++    "5:",
++    "cmp esi, edi",
++    "jae 6f",
++    "call dword ptr [esi]",
++    "add esi, 4",
++    "jmp 5b",
++    "6:",
++    "sub esp, 8",
++    "push 0",
++    "push 0",
++    "call main",
++    "mov eax, -1",
++    "int 0x40",
++    "ud2",
++);
++
++#[cfg(target_os = "kolibrios")]
++#[unsafe(no_mangle)]
++unsafe fn __getrandom_v03_custom(_dest: *mut u8, _len: usize) -> Result<(), getrandom::Error> {
++    Err(getrandom::Error::UNSUPPORTED)
++}
+--- a/compiler/rustc_codegen_llvm/src/abi.rs
++++ b/compiler/rustc_codegen_llvm/src/abi.rs
+@@ -1,6 +1,6 @@
+ use std::cmp;
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use rustc_abi::{
+     ArmCall, BackendRepr, CanonAbi, Float, HasDataLayout, Integer, InterruptKind, Primitive, Reg,
+     RegKind, Size, X86Call,
+--- a/compiler/rustc_codegen_llvm/src/allocator.rs
++++ b/compiler/rustc_codegen_llvm/src/allocator.rs
+@@ -1,4 +1,4 @@
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use rustc_ast::expand::allocator::{
+     AllocatorMethod, AllocatorTy, NO_ALLOC_SHIM_IS_UNSTABLE, SpecialAllocatorMethod,
+     default_fn_name, global_fn_name,
+--- a/compiler/rustc_codegen_llvm/src/back/lto.rs
++++ b/compiler/rustc_codegen_llvm/src/back/lto.rs
+@@ -213,7 +213,7 @@
+     tm_factory: TargetMachineFactoryFn<LlvmCodegenBackend>,
+     modules: Vec<FatLtoInput<LlvmCodegenBackend>>,
+     mut serialized_modules: Vec<(SerializedModule<ModuleBuffer>, CString)>,
+-    symbols_below_threshold: &[*const libc::c_char],
++    symbols_below_threshold: &[*const std::ffi::c_char],
+ ) -> ModuleCodegen<ModuleLlvm> {
+     let _timer = prof.generic_activity("LLVM_fat_lto_build_monolithic_module");
+     info!("going for a fat lto");
+@@ -329,7 +329,7 @@
+             llvm::LLVMRustRunRestrictionPass(
+                 llmod,
+                 symbols_below_threshold.as_ptr(),
+-                symbols_below_threshold.len() as libc::size_t,
++                symbols_below_threshold.len() as usize,
+             );
+         }
+         save_temp_bitcode(cgcx, &module, "lto.after-restriction");
+@@ -374,7 +374,7 @@
+     dcx: DiagCtxtHandle<'_>,
+     modules: Vec<ThinLtoInput<LlvmCodegenBackend>>,
+     serialized_modules: Vec<(SerializedModule<ModuleBuffer>, CString)>,
+-    symbols_below_threshold: &[*const libc::c_char],
++    symbols_below_threshold: &[*const std::ffi::c_char],
+ ) -> (Vec<ThinModule<LlvmCodegenBackend>>, Vec<WorkProduct>) {
+     let _timer = prof.generic_activity("LLVM_thin_lto_global_analysis");
+     unsafe {
+--- a/compiler/rustc_codegen_llvm/src/back/write.rs
++++ b/compiler/rustc_codegen_llvm/src/back/write.rs
+@@ -4,7 +4,8 @@
+ use std::sync::Arc;
+ use std::{fs, ptr, slice, str};
+ 
+-use libc::{c_char, c_int, c_void, size_t};
++use std::ffi::{c_char, c_int, c_void};
++use usize as size_t;
+ use rustc_codegen_ssa::back::link::ensure_removed;
+ use rustc_codegen_ssa::back::write::{
+     BitcodeSection, CodegenContext, EmitObj, InlineAsmError, ModuleConfig, SharedEmitter,
+--- a/compiler/rustc_codegen_llvm/src/builder.rs
++++ b/compiler/rustc_codegen_llvm/src/builder.rs
+@@ -6,7 +6,7 @@
+ pub(crate) mod autodiff;
+ pub(crate) mod gpu_offload;
+ 
+-use libc::{c_char, c_uint};
++use std::ffi::{c_char, c_uint};
+ use rustc_abi::{self as abi, Align, CanonAbi, Float, Size, WrappingRange};
+ use rustc_attr_ir::UnrollAttr;
+ use rustc_codegen_ssa::MemFlags;
+--- a/compiler/rustc_codegen_llvm/src/common.rs
++++ b/compiler/rustc_codegen_llvm/src/common.rs
+@@ -2,7 +2,7 @@
+ 
+ use std::borrow::Borrow;
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use rustc_abi::Primitive::Pointer;
+ use rustc_abi::{self as abi, ExternAbi, HasDataLayout as _};
+ use rustc_ast::Mutability;
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/di_builder.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/di_builder.rs
+@@ -1,6 +1,6 @@
+ use std::ptr;
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use rustc_abi::Align;
+ 
+ use crate::llvm::debuginfo::DIBuilder;
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/dwarf_const.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/dwarf_const.rs
+@@ -1,6 +1,6 @@
+ //! Definitions of various DWARF-related constants.
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ 
+ /// Helper macro to let us redeclare gimli's constants as our own constants
+ /// with a different type, with less risk of copy-paste errors.
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata.rs
+@@ -4,7 +4,7 @@
+ use std::path::PathBuf;
+ use std::{assert_matches, iter, ptr};
+ 
+-use libc::{c_longlong, c_uint};
++use std::ffi::{c_longlong, c_uint};
+ use rustc_abi::{Align, Endian, Layout, NumScalableVectors, Size};
+ use rustc_ast::{IntTy, UintTy};
+ use rustc_codegen_ssa::debuginfo::type_names::{VTableNameKind, cpp_like_debuginfo};
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/cpp_like.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/cpp_like.rs
+@@ -1,6 +1,6 @@
+ use std::borrow::Cow;
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use rustc_abi::{Align, Endian, FieldIdx, Size, TagEncoding, VariantIdx, Variants};
+ use rustc_codegen_ssa::debuginfo::type_names::compute_debuginfo_type_name;
+ use rustc_codegen_ssa::debuginfo::{tag_base_type, wants_c_like_enum_debuginfo};
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/native.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/native.rs
+@@ -1,6 +1,6 @@
+ use std::borrow::Cow;
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use rustc_abi::{Size, TagEncoding, VariantIdx, Variants};
+ use rustc_codegen_ssa::debuginfo::type_names::compute_debuginfo_type_name;
+ use rustc_codegen_ssa::debuginfo::{tag_base_type, wants_c_like_enum_debuginfo};
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata/type_map.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata/type_map.rs
+@@ -1,6 +1,6 @@
+ use std::cell::RefCell;
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use rustc_abi::{Align, Size, VariantIdx};
+ use rustc_data_structures::fingerprint::Fingerprint;
+ use rustc_data_structures::fx::FxHashMap;
+--- a/compiler/rustc_codegen_llvm/src/debuginfo/mod.rs
++++ b/compiler/rustc_codegen_llvm/src/debuginfo/mod.rs
+@@ -5,7 +5,7 @@
+ use std::sync::Arc;
+ use std::{iter, ptr};
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use metadata::create_subroutine_type;
+ use rustc_abi::Size;
+ use rustc_codegen_ssa::debuginfo::type_names;
+--- a/compiler/rustc_codegen_llvm/src/llvm/diagnostic.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/diagnostic.rs
+@@ -1,6 +1,6 @@
+ //! LLVM diagnostic reports.
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use rustc_span::InnerSpan;
+ 
+ pub(crate) use self::Diagnostic::*;
+--- a/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
+@@ -1,6 +1,6 @@
+ #![expect(dead_code)]
+ 
+-use libc::{c_char, c_uchar, c_uint};
++use std::ffi::{c_char, c_uchar, c_uint};
+ 
+ use super::MetadataKindId;
+ use super::ffi::{AttributeKind, BasicBlock, Metadata, Module, Type, Value};
+@@ -48,12 +48,12 @@
+     pub(crate) fn LLVMRustHasFnAttribute(
+         F: &Value,
+         Name: *const c_uchar, // See "PTR_LEN_STR".
+-        NameLen: libc::size_t,
++        NameLen: usize,
+     ) -> bool;
+     pub(crate) fn LLVMRustRemoveFnAttribute(
+         F: &Value,
+         Name: *const c_uchar, // See "PTR_LEN_STR".
+-        NameLen: libc::size_t,
++        NameLen: usize,
+     );
+     pub(crate) fn LLVMGetFirstFunction<'ll>(M: Module<'ll>) -> Option<&'ll Value>;
+     pub(crate) fn LLVMGetNextFunction(Fn: &Value) -> Option<&Value>;
+@@ -67,7 +67,7 @@
+     pub(crate) fn LLVMRustGetFunctionCall(
+         F: &Value,
+         name: *const c_char,
+-        NameLen: libc::size_t,
++        NameLen: usize,
+     ) -> Option<&Value>;
+ 
+     pub(crate) safe fn LLVMRustIsCall(V: &Value) -> bool;
+@@ -153,12 +153,14 @@
+         EnzymeSetCLBool: EnzymeSetCLBoolFn,
+         EnzymeSetCLString: EnzymeSetCLStringFn,
+         pub registerEnzymeAndPassPipeline: *const c_void,
++        #[cfg(not(target_os = "kolibrios"))]
+         lib: libloading::Library,
+     }
+ 
+     unsafe impl Sync for EnzymeWrapper {}
+     unsafe impl Send for EnzymeWrapper {}
+ 
++    #[cfg(not(target_os = "kolibrios"))]
+     fn load_ptr_by_symbol_mut_void(
+         lib: &libloading::Library,
+         bytes: &[u8],
+@@ -176,6 +178,7 @@
+     // =>
+     // let ABC = load_ptr_mut_void(&lib, b"ABC")?;
+     // let XYZ = load_ptr_mut_void(&lib, b"XYZ")?;
++    #[cfg(not(target_os = "kolibrios"))]
+     macro_rules! load_ptrs_by_symbols_mut_void {
+         ($lib:expr, $($name:ident),* $(,)?) => {
+             $(
+@@ -190,6 +193,7 @@
+     // =>
+     // let ABC: libloading::Symbol<'_, ABCFn> = unsafe { lib.get(b"ABC")? };
+     // let XYZ: libloading::Symbol<'_, XYZFn> = unsafe { lib.get(b"XYZ")? };
++    #[cfg(not(target_os = "kolibrios"))]
+     macro_rules! load_ptrs_by_symbols_fn {
+         ($lib:expr, $($name:ident : $ty:ty),* $(,)?) => {
+             $(
+@@ -207,6 +211,7 @@
+         LoadFailed { err: String },
+     }
+ 
++    #[cfg(not(target_os = "kolibrios"))]
+     impl From<libloading::Error> for EnzymeLibraryError {
+         fn from(err: libloading::Error) -> Self {
+             Self::LoadFailed { err: format!("{err:?}") }
+@@ -372,6 +377,16 @@
+         }
+ 
+         #[allow(non_snake_case)]
++        #[cfg(target_os = "kolibrios")]
++        fn call_dynamic(
++            _sysroot: &rustc_session::config::Sysroot,
++        ) -> Result<Self, EnzymeLibraryError> {
++            Err(EnzymeLibraryError::LoadFailed {
++                err: "Enzyme dynamic plugins are not supported on KolibriOS".into(),
++            })
++        }
++
++        #[cfg(not(target_os = "kolibrios"))]
+         fn call_dynamic(
+             sysroot: &rustc_session::config::Sysroot,
+         ) -> Result<Self, EnzymeLibraryError> {
+@@ -439,6 +454,7 @@
+             })
+         }
+ 
++        #[cfg(not(target_os = "kolibrios"))]
+         fn get_enzyme_path(sysroot: &Sysroot) -> Result<PathBuf, EnzymeLibraryError> {
+             let llvm_version_major = llvm::LLVMRustVersionMajor();
+             let mut searched = Vec::new();
+--- a/compiler/rustc_codegen_llvm/src/llvm/ffi.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/ffi.rs
+@@ -18,7 +18,8 @@
+ use std::ptr;
+ 
+ use bitflags::bitflags;
+-use libc::{c_char, c_int, c_uchar, c_uint, c_ulonglong, c_void, size_t};
++use std::ffi::{c_char, c_int, c_uchar, c_uint, c_ulonglong, c_void};
++use usize as size_t;
+ 
+ pub(crate) use self::branded::{
+     Context, ContextRaw, Module, ModuleRaw, Type, wrap_llcx, wrap_llmod,
+--- a/compiler/rustc_codegen_llvm/src/llvm/metadata_kind.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/metadata_kind.rs
+@@ -1,4 +1,4 @@
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ 
+ pub(crate) use self::fixed_kinds::*;
+ 
+--- a/compiler/rustc_codegen_llvm/src/llvm/mod.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/mod.rs
+@@ -5,7 +5,7 @@
+ use std::ptr;
+ use std::string::FromUtf8Error;
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use rustc_abi::{AddressSpace, Align, Size, WrappingRange};
+ use rustc_llvm::RustString;
+ 
+@@ -399,7 +399,13 @@
+         } else {
+             let err = CStr::from_ptr(cstr).to_bytes();
+             let err = String::from_utf8_lossy(err).to_string();
++            #[cfg(not(target_os = "kolibrios"))]
+             libc::free(cstr as *mut _);
++            #[cfg(target_os = "kolibrios")]
++            {
++                unsafe extern "C" { fn free(p: *mut std::ffi::c_void); }
++                free(cstr.cast_mut().cast());
++            }
+             Some(err)
+         }
+     }
+--- a/compiler/rustc_codegen_llvm/src/llvm/offload_ffi.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm/offload_ffi.rs
+@@ -17,6 +17,7 @@
+     LLVMRustOffloadMapper: LLVMRustOffloadMapperFn,
+     LLVMRustOffloadWrapImages: LLVMRustOffloadWrapImagesFn,
+     // Keep the dynamic library loaded while the function pointers are used.
++    #[cfg(not(target_os = "kolibrios"))]
+     _lib: libloading::Library,
+ }
+ 
+@@ -26,6 +27,7 @@
+     LoadFailed { err: String },
+ }
+ 
++#[cfg(not(target_os = "kolibrios"))]
+ impl From<libloading::Error> for RustOffloadLibraryError {
+     fn from(err: libloading::Error) -> Self {
+         Self::LoadFailed { err: format!("{err:?}") }
+@@ -62,6 +64,16 @@
+         unsafe { (self.LLVMRustOffloadWrapImages)(host_m, device_image_path.as_ptr()) }
+     }
+ 
++    #[cfg(target_os = "kolibrios")]
++    fn call_dynamic(
++        _sysroot: &rustc_session::config::Sysroot,
++    ) -> Result<Self, RustOffloadLibraryError> {
++        Err(RustOffloadLibraryError::LoadFailed {
++            err: "Rust GPU offload dynamic plugins are not supported on KolibriOS".into(),
++        })
++    }
++
++    #[cfg(not(target_os = "kolibrios"))]
+     fn call_dynamic(
+         sysroot: &rustc_session::config::Sysroot,
+     ) -> Result<Self, RustOffloadLibraryError> {
+@@ -80,6 +92,7 @@
+         })
+     }
+ 
++    #[cfg(not(target_os = "kolibrios"))]
+     fn get_offload_path(
+         sysroot: &rustc_session::config::Sysroot,
+     ) -> Result<PathBuf, RustOffloadLibraryError> {
+--- a/compiler/rustc_codegen_llvm/src/llvm_util.rs
++++ b/compiler/rustc_codegen_llvm/src/llvm_util.rs
+@@ -6,7 +6,7 @@
+ use std::sync::Once;
+ use std::{ptr, slice, str};
+ 
+-use libc::c_int;
++use std::ffi::{c_int};
+ use rustc_abi::Endian;
+ use rustc_codegen_ssa::back::versioned_llvm_target;
+ use rustc_codegen_ssa::base::wants_wasm_eh;
+@@ -31,9 +31,15 @@
+ 
+ pub(crate) fn init(sess: &EarlySession) {
+     unsafe {
+-        // Before we touch LLVM, make sure that multithreading is enabled.
++        // Other hosts can hand LLVM modules to worker threads. The KolibriOS
++        // host takes the synchronous codegen path and never spawns LLVM work.
++        #[cfg(not(target_os = "kolibrios"))]
+         if !llvm::LLVMIsMultithreaded().is_true() {
+             bug!("LLVM compiled without support for threads");
++        }
++        #[cfg(target_os = "kolibrios")]
++        if matches!(sess.opts.jobs.frontend, rustc_session::config::JobsMode::Parallel(_)) {
++            sess.dcx().fatal("native KolibriOS compilation requires a single compiler thread");
+         }
+         INIT.call_once(|| {
+             configure_llvm(sess);
+--- a/compiler/rustc_codegen_llvm/src/type_.rs
++++ b/compiler/rustc_codegen_llvm/src/type_.rs
+@@ -1,7 +1,7 @@
+ use std::borrow::Borrow;
+ use std::fmt;
+ 
+-use libc::c_uint;
++use std::ffi::{c_uint};
+ use rustc_abi::{AddressSpace, Align, Float, Integer, Reg, Size};
+ use rustc_codegen_ssa::traits::*;
+ use rustc_data_structures::small_c_str::SmallCStr;
+--- a/compiler/rustc_codegen_ssa/src/back/write.rs
++++ b/compiler/rustc_codegen_ssa/src/back/write.rs
+@@ -440,6 +440,8 @@
+     OngoingCodegen {
+         backend,
+ 
++        #[cfg(target_os = "kolibrios")]
++        sequential: None,
+         codegen_worker_receive,
+         shared_emitter_main,
+         coordinator: Coordinator {
+@@ -1201,49 +1203,12 @@
+     Lending,
+ }
+ 
+-fn start_executing_work<B: WriteBackendMethods>(
+-    backend: B,
++fn codegen_context(
+     tcx: TyCtxt<'_>,
+-    shared_emitter: SharedEmitter,
+-    codegen_worker_send: Sender<CguMessage>,
+-    coordinator_receive: Receiver<Message<B>>,
+     regular_config: Arc<ModuleConfig>,
+-    allocator_config: Arc<ModuleConfig>,
+-    mut allocator_module: Option<ModuleCodegen<B::Module>>,
+-    coordinator_send: Sender<Message<B>>,
+-) -> thread::JoinHandle<Result<MaybeLtoModules<B>, ()>> {
++    parallel: Option<std::num::NonZeroUsize>,
++) -> CodegenContext {
+     let sess = tcx.sess;
+-    let prof = sess.prof.clone();
+-    let incr_comp_session =
+-        tcx.incr_comp_session.map(|incr_comp_session| incr_comp_session.borrow());
+-
+-    // Compute the set of symbols we need to retain when doing thin local LTO (if we need to)
+-    let exported_symbols_for_lto =
+-        if sess.lto() == Lto::ThinLocal { lto::exported_symbols_for_lto(tcx, &[]) } else { vec![] };
+-
+-    // First up, convert our jobserver into a helper thread so we can use normal
+-    // mpsc channels to manage our messages and such.
+-    // After we've requested tokens then we'll, when we can,
+-    // get tokens on `coordinator_receive` which will
+-    // get managed in the main loop below.
+-    // Note that using `jobserver::Proxy` is not necessary here, the code below always acquires
+-    // tokens before releasing them, so we can never accidentally release the last token
+-    // permanently held by rustc process.
+-    let parallel = match sess.opts.jobs.backend {
+-        JobsMode::Parallel(n) if backend.supports_parallel() => Some(n),
+-        _ => None,
+-    };
+-    let jobserver_helper = parallel.map(|_| {
+-        let coordinator_send2 = coordinator_send.clone();
+-        jobserver::client()
+-            .into_helper_thread(move |token| {
+-                drop(coordinator_send2.send(Message::Token::<B>(token)));
+-            })
+-            .expect("failed to spawn helper thread")
+-    });
+-
+-    let tm_factory = backend.target_machine_factory(tcx.sess);
+-
+     let remark_dir = if let Some(ref dir) = sess.opts.unstable_opts.remark_dir {
+         let result = fs::create_dir_all(dir).and_then(|_| dir.canonicalize());
+         match result {
+@@ -1254,9 +1219,7 @@
+         None
+     };
+ 
+-    let stack_size = sess.opts.recommended_stack_size;
+-
+-    let cgcx = CodegenContext {
++    CodegenContext {
+         crate_types: tcx.crate_types().to_vec(),
+         lto: sess.lto(),
+         use_linker_plugin_lto: sess.opts.cg.linker_plugin_lto.enabled(),
+@@ -1281,7 +1244,112 @@
+         split_dwarf_kind: tcx.sess.opts.unstable_opts.split_dwarf_kind,
+         parallel,
+         pointer_size: tcx.data_layout.pointer_size(),
++    }
++}
++
++#[cfg(target_os = "kolibrios")]
++pub(crate) fn codegen_sequential<B: WriteBackendMethods>(
++    backend: B,
++    tcx: TyCtxt<'_>,
++    regular_config: Arc<ModuleConfig>,
++    allocator_config: Arc<ModuleConfig>,
++    mut allocator_module: Option<ModuleCodegen<B::Module>>,
++    modules: impl IntoIterator<Item = ModuleCodegen<B::Module>>,
++) -> OngoingCodegen<B> {
++    let sess = tcx.sess;
++    let cgcx = codegen_context(tcx, regular_config, None);
++    if !matches!(
++        compute_per_cgu_lto_type(&cgcx.lto, cgcx.use_linker_plugin_lto, &cgcx.crate_types),
++        ComputedLtoType::No
++    )
++        || cgcx.use_linker_plugin_lto
++        || sess.opts.incremental.is_some()
++    {
++        sess.dcx().fatal("native KolibriOS codegen requires -C lto=off and non-incremental compilation");
++    }
++    let (emitter, shared_emitter_main) = SharedEmitter::new();
++    let result = catch_fatal_errors(|| {
++        let prof = &sess.prof;
++        if let Some(module) = allocator_module.as_mut() {
++            B::optimize(&cgcx, prof, &emitter, module, &allocator_config);
++            shared_emitter_main.check(sess, false);
++        }
++        let mut compiled = Vec::new();
++        for module in modules {
++            sess.dcx().abort_if_errors();
++            match execute_optimize_work_item::<B>(&cgcx, prof, None, emitter.clone(), module) {
++                WorkItemResult::Finished(module) => compiled.push(module),
++                _ => unreachable!("LTO was rejected before native codegen"),
++            }
++            shared_emitter_main.check(sess, false);
++        }
++        let allocator_module = allocator_module.map(|module| {
++            B::codegen(&cgcx, prof, &emitter, module, &allocator_config)
++        });
++        CompiledModules { modules: compiled, allocator_module }
++    });
++    drop(emitter);
++    shared_emitter_main.check(sess, false);
++    sess.dcx().abort_if_errors();
++    let sequential = result.expect("fatal error emitted but not sent to SharedEmitter");
++    let (sender, _) = channel();
++    let (_, codegen_worker_receive) = channel();
++    OngoingCodegen {
++        backend,
++        output_filenames: Arc::clone(tcx.output_filenames(())),
++        coordinator: Coordinator { sender, future: None, phantom: PhantomData },
++        codegen_worker_receive,
++        shared_emitter_main,
++        sequential: Some(sequential),
++    }
++}
++
++fn start_executing_work<B: WriteBackendMethods>(
++    backend: B,
++    tcx: TyCtxt<'_>,
++    shared_emitter: SharedEmitter,
++    codegen_worker_send: Sender<CguMessage>,
++    coordinator_receive: Receiver<Message<B>>,
++    regular_config: Arc<ModuleConfig>,
++    allocator_config: Arc<ModuleConfig>,
++    mut allocator_module: Option<ModuleCodegen<B::Module>>,
++    coordinator_send: Sender<Message<B>>,
++) -> thread::JoinHandle<Result<MaybeLtoModules<B>, ()>> {
++    let sess = tcx.sess;
++    let prof = sess.prof.clone();
++    let incr_comp_session =
++        tcx.incr_comp_session.map(|incr_comp_session| incr_comp_session.borrow());
++
++    // Compute the set of symbols we need to retain when doing thin local LTO (if we need to)
++    let exported_symbols_for_lto =
++        if sess.lto() == Lto::ThinLocal { lto::exported_symbols_for_lto(tcx, &[]) } else { vec![] };
++
++    // First up, convert our jobserver into a helper thread so we can use normal
++    // mpsc channels to manage our messages and such.
++    // After we've requested tokens then we'll, when we can,
++    // get tokens on `coordinator_receive` which will
++    // get managed in the main loop below.
++    // Note that using `jobserver::Proxy` is not necessary here, the code below always acquires
++    // tokens before releasing them, so we can never accidentally release the last token
++    // permanently held by rustc process.
++    let parallel = match sess.opts.jobs.backend {
++        JobsMode::Parallel(n) if backend.supports_parallel() => Some(n),
++        _ => None,
+     };
++    let jobserver_helper = parallel.map(|_| {
++        let coordinator_send2 = coordinator_send.clone();
++        jobserver::client()
++            .into_helper_thread(move |token| {
++                drop(coordinator_send2.send(Message::Token::<B>(token)));
++            })
++            .expect("failed to spawn helper thread")
++    });
++
++    let tm_factory = backend.target_machine_factory(tcx.sess);
++
++    let stack_size = sess.opts.recommended_stack_size;
++
++    let cgcx = codegen_context(tcx, regular_config, parallel);
+ 
+     // This is the "main loop" of parallel work happening for parallel codegen.
+     // It's here that we manage parallelism, schedule work, and work with
+@@ -2104,6 +2172,8 @@
+     pub(crate) coordinator: Coordinator<B>,
+     codegen_worker_receive: Receiver<CguMessage>,
+     shared_emitter_main: SharedEmitterMain,
++    #[cfg(target_os = "kolibrios")]
++    sequential: Option<CompiledModules>,
+ }
+ 
+ impl<B: WriteBackendMethods> OngoingCodegen<B> {
+@@ -2113,6 +2183,13 @@
+         incr_comp_session: Option<&IncrCompSession>,
+         crate_info: &CrateInfo,
+     ) -> (CompiledModules, WorkProductMap) {
++        #[cfg(target_os = "kolibrios")]
++        if let Some(mut compiled) = self.sequential {
++            sess.dcx().abort_if_errors();
++            compiled.modules.sort_by(|a, b| a.name.cmp(&b.name));
++            produce_final_output_artifacts(sess, &compiled, &self.output_filenames);
++            return (compiled, WorkProductMap::default());
++        }
+         self.shared_emitter_main.check(sess, true);
+ 
+         let maybe_lto_modules = sess.time("join_worker_thread", || match self.coordinator.join() {
+--- a/compiler/rustc_codegen_ssa/src/base.rs
++++ b/compiler/rustc_codegen_ssa/src/base.rs
+@@ -765,6 +765,17 @@
+     let bitcode_needed = regular_module_config.bitcode_needed();
+     let allocator_module_config = ModuleConfig::new(ModuleKind::Allocator, tcx, no_builtins);
+ 
++    #[cfg(target_os = "kolibrios")]
++    {
++        let modules = codegen_units.iter().map(|cgu| {
++            backend.compile_codegen_unit(tcx, cgu.name(), bitcode_needed).0
++        });
++        return crate::back::write::codegen_sequential(
++            backend.clone(), tcx, Arc::new(regular_module_config),
++            Arc::new(allocator_module_config), allocator_module, modules,
++        );
++    }
++
+     let ongoing_codegen = start_async_codegen(
+         backend.clone(),
+         tcx,
+--- a/compiler/rustc_data_structures/Cargo.toml
++++ b/compiler/rustc_data_structures/Cargo.toml
+@@ -53,7 +53,7 @@
+ libc = "0.2"
+ # tidy-alphabetical-end
+ 
+-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
++[target.'cfg(not(any(target_arch = "wasm32", target_os = "kolibrios")))'.dependencies]
+ # tidy-alphabetical-start
+ memmap2 = "0.2.1"
+ # tidy-alphabetical-end
+--- a/compiler/rustc_data_structures/src/memmap.rs
++++ b/compiler/rustc_data_structures/src/memmap.rs
+@@ -3,13 +3,13 @@
+ use std::ops::{Deref, DerefMut};
+ 
+ /// A trivial wrapper for [`memmap2::Mmap`] (or `Vec<u8>` on WASM).
+-#[cfg(not(any(miri, target_arch = "wasm32")))]
++#[cfg(not(any(miri, target_arch = "wasm32", target_os = "kolibrios")))]
+ pub struct Mmap(memmap2::Mmap);
+ 
+-#[cfg(any(miri, target_arch = "wasm32"))]
++#[cfg(any(miri, target_arch = "wasm32", target_os = "kolibrios"))]
+ pub struct Mmap(Vec<u8>);
+ 
+-#[cfg(not(any(miri, target_arch = "wasm32")))]
++#[cfg(not(any(miri, target_arch = "wasm32", target_os = "kolibrios")))]
+ impl Mmap {
+     /// # Safety
+     ///
+@@ -41,6 +41,24 @@
+     }
+ }
+ 
++
++#[cfg(target_os = "kolibrios")]
++impl Mmap {
++    pub unsafe fn map(mut file: File) -> io::Result<Self> {
++        use std::io::Read;
++
++        // Native path-based FAT reads revisit file clusters for every request.
++        // Read initialized slices directly rather than std's 1 KiB read_buf
++        // fallback, which is much too small for a Rust metadata library.
++        let len = usize::try_from(file.metadata()?.len()).map_err(|_| io::ErrorKind::FileTooLarge)?;
++        let mut data = Vec::new();
++        data.try_reserve_exact(len)?;
++        data.resize(len, 0);
++        file.read_exact(&mut data)?;
++        Ok(Mmap(data))
++    }
++}
++
+ impl Deref for Mmap {
+     type Target = [u8];
+ 
+@@ -56,13 +74,13 @@
+     }
+ }
+ 
+-#[cfg(not(any(miri, target_arch = "wasm32")))]
++#[cfg(not(any(miri, target_arch = "wasm32", target_os = "kolibrios")))]
+ pub struct MmapMut(memmap2::MmapMut);
+ 
+-#[cfg(any(miri, target_arch = "wasm32"))]
++#[cfg(any(miri, target_arch = "wasm32", target_os = "kolibrios"))]
+ pub struct MmapMut(Vec<u8>);
+ 
+-#[cfg(not(any(miri, target_arch = "wasm32")))]
++#[cfg(not(any(miri, target_arch = "wasm32", target_os = "kolibrios")))]
+ impl MmapMut {
+     #[inline]
+     pub fn map_anon(len: usize) -> io::Result<Self> {
+@@ -82,11 +100,11 @@
+     }
+ }
+ 
+-#[cfg(any(miri, target_arch = "wasm32"))]
++#[cfg(any(miri, target_arch = "wasm32", target_os = "kolibrios"))]
+ impl MmapMut {
+     #[inline]
+     pub fn map_anon(len: usize) -> io::Result<Self> {
+-        let data = Vec::with_capacity(len);
++        let data = vec![0; len];
+         Ok(MmapMut(data))
+     }
+ 
+--- a/compiler/rustc_driver/Cargo.toml
++++ b/compiler/rustc_driver/Cargo.toml
+@@ -4,7 +4,7 @@
+ edition = "2024"
+ 
+ [lib]
+-crate-type = ["dylib"]
++crate-type = ["rlib"]
+ 
+ [dependencies]
+ # tidy-alphabetical-start
+--- a/compiler/rustc_driver_impl/Cargo.toml
++++ b/compiler/rustc_driver_impl/Cargo.toml
+@@ -52,7 +52,7 @@
+     "Win32_System_Diagnostics_Debug",
+ ]
+ 
+-[target.'cfg(not(target_family = "wasm"))'.dependencies]
++[target.'cfg(not(any(target_family = "wasm", target_os = "kolibrios")))'.dependencies]
+ # tidy-alphabetical-start
+ ctrlc = "3.4.4"
+ # tidy-alphabetical-end
+--- a/compiler/rustc_driver_impl/src/lib.rs
++++ b/compiler/rustc_driver_impl/src/lib.rs
+@@ -200,8 +200,12 @@
+         HandledOptions::HelpOnly(matches) => (matches, true),
+     };
+ 
++    #[cfg(target_os = "kolibrios")]
++    eprintln!("RUSTC STEP: options");
+     let sopts =
+         config::build_session_options(&mut default_early_dcx, &matches, warn_unspecified_edition);
++    #[cfg(target_os = "kolibrios")]
++    eprintln!("RUSTC STEP: session opts");
+     let ice_file = ice_path_with_config(Some(&sopts.unstable_opts)).clone();
+     let _ = ICE_COLOR.set(sopts.color);
+ 
+@@ -210,6 +214,8 @@
+         return;
+     }
+ 
++    #[cfg(target_os = "kolibrios")]
++    eprintln!("RUSTC STEP: ice path");
+     let input = make_input(&default_early_dcx, &matches.free);
+     let has_input = input.is_some();
+     let (odir, ofile) = make_output(&matches);
+@@ -239,7 +245,11 @@
+ 
+     let registered_lints = config.register_lints.is_some();
+ 
++    #[cfg(target_os = "kolibrios")]
++    eprintln!("RUSTC STEP: before interface");
+     interface::run_compiler(config, |compiler| {
++        #[cfg(target_os = "kolibrios")]
++        eprintln!("RUSTC STEP: enter interface");
+         let sess = &compiler.sess;
+         let codegen_backend = &*compiler.codegen_backend;
+ 
+@@ -276,6 +286,8 @@
+ 
+         // Parse the crate root source code (doesn't parse submodules yet)
+         // Everything else is parsed during macro expansion.
++        #[cfg(target_os = "kolibrios")]
++        eprintln!("RUSTC STEP: before parse");
+         let mut krate = passes::parse(sess);
+ 
+         // If pretty printing is requested: Figure out the representation, print it and exit
+@@ -1410,6 +1422,13 @@
+     ice_path_with_config(None)
+ }
+ 
++// The experimental KolibriOS std has monotonic time only and no host DLL.
++#[cfg(target_os = "kolibrios")]
++fn ice_path_with_config(_config: Option<&UnstableOptions>) -> &'static Option<PathBuf> {
++    ICE_PATH.get_or_init(|| None)
++}
++
++#[cfg(not(target_os = "kolibrios"))]
+ fn ice_path_with_config(config: Option<&UnstableOptions>) -> &'static Option<PathBuf> {
+     if ICE_PATH.get().is_some() && config.is_some() && cfg!(debug_assertions) {
+         tracing::warn!(
+@@ -1664,7 +1683,7 @@
+ /// Install our usual `ctrlc` handler, which sets [`rustc_const_eval::CTRL_C_RECEIVED`].
+ /// Making this handler optional lets tools can install a different handler, if they wish.
+ pub fn install_ctrlc_handler() {
+-    #[cfg(all(not(miri), not(target_family = "wasm")))]
++    #[cfg(all(not(miri), not(target_family = "wasm"), not(target_os = "kolibrios")))]
+     ctrlc::set_handler(move || {
+         // Indicate that we have been signaled to stop, then give the rest of the compiler a bit of
+         // time to check CTRL_C_RECEIVED and run its own shutdown logic, but after a short amount
+--- a/compiler/rustc_fs_util/src/lib.rs
++++ b/compiler/rustc_fs_util/src/lib.rs
+@@ -95,6 +95,11 @@
+     let p: &OsStr = p.as_ref();
+     CString::new(p.as_bytes()).unwrap()
+ }
++#[cfg(target_os = "kolibrios")]
++pub fn path_to_c_string(p: &Path) -> CString {
++    CString::new(p.as_os_str().as_encoded_bytes()).unwrap()
++}
++
+ #[cfg(windows)]
+ pub fn path_to_c_string(p: &Path) -> CString {
+     CString::new(p.to_str().unwrap()).unwrap()
+--- a/compiler/rustc_interface/src/util.rs
++++ b/compiler/rustc_interface/src/util.rs
+@@ -199,6 +199,16 @@
+     extra_symbols: &[&'static str],
+     f: F,
+ ) -> R {
++    #[cfg(target_os = "kolibrios")]
++    {
++        let _ = thread_stack_size;
++        return rustc_span::create_session_globals_then(
++            edition, extra_symbols, Some(sm_inputs), || f(CurrentGcx::new()),
++        );
++    }
++
++    #[cfg(not(target_os = "kolibrios"))]
++    {
+     // The "thread pool" is a single spawned thread in the non-parallel
+     // compiler. We run on a spawned thread instead of the main thread (a) to
+     // provide control over the stack size, and (b) to increase similarity with
+@@ -228,7 +238,8 @@
+             Ok(v) => v,
+             Err(e) => std::panic::resume_unwind(e),
+         }
+-    })
++    })    }
++
+ }
+ 
+ pub(crate) fn run_in_thread_pool_with_globals<F: FnOnce(CurrentGcx) -> R + Send, R: Send>(
+--- a/compiler/rustc_llvm/llvm-wrapper/RustWrapper.cpp
++++ b/compiler/rustc_llvm/llvm-wrapper/RustWrapper.cpp
+@@ -90,7 +90,8 @@
+   // we developed crater and other tools which only expose logs, not error
+   // codes. Use a more greppable prefix that will still match the "LLVM ERROR:"
+   // prefix.
+-  std::cerr << "rustc-LLVM ERROR: " << Reason << std::endl;
++  errs() << "rustc-LLVM ERROR: " << Reason << '\n';
++  errs().flush();
+ 
+   // Since this error handler exits the process, we have to run any cleanup that
+   // LLVM would run after handling the error. This might change with an LLVM
+@@ -128,7 +129,9 @@
+ }
+ 
+ extern "C" void LLVMRustDisableSystemDialogsOnCrash() {
++#ifndef LLVM_ON_KOLIBRIOS
+   sys::DisableSystemDialogsOnCrash();
++#endif
+ }
+ 
+ extern "C" char *LLVMRustGetLastError(void) {
+--- a/compiler/rustc_llvm/src/lib.rs
++++ b/compiler/rustc_llvm/src/lib.rs
+@@ -5,7 +5,12 @@
+ use std::cell::RefCell;
+ use std::{ptr, slice};
+ 
++#[cfg(not(target_os = "kolibrios"))]
+ use libc::size_t;
++// Kolibri's C ABI represents size_t at the native pointer width. The
++// libc crate does not export its OS-specific size_t alias on this target.
++#[cfg(target_os = "kolibrios")]
++use usize as size_t;
+ 
+ unsafe extern "C" {
+     /// Opaque type that allows C++ code to write bytes to a Rust-side buffer,
+--- a/compiler/rustc_metadata/src/host_dylib.rs
++++ b/compiler/rustc_metadata/src/host_dylib.rs
+@@ -9,10 +9,12 @@
+ 
+ use crate::locator::CrateError;
+ 
++#[cfg(not(target_os = "kolibrios"))]
+ fn format_dlopen_err(e: &(dyn std::error::Error + 'static)) -> String {
+     e.sources().map(|e| format!(": {e}")).collect()
+ }
+ 
++#[cfg(not(target_os = "kolibrios"))]
+ fn attempt_load_dylib(path: &Path) -> Result<libloading::Library, libloading::Error> {
+     #[cfg(target_os = "aix")]
+     if let Some(ext) = path.extension()
+@@ -40,6 +42,7 @@
+ // proc-macro DLL with `Error::LoadLibraryExW`. It is suspected that something in the
+ // system still holds a lock on the file, so we retry a few times before calling it
+ // an error.
++#[cfg(not(target_os = "kolibrios"))]
+ fn load_dylib(path: &Path, max_attempts: usize) -> Result<libloading::Library, String> {
+     assert!(max_attempts > 0);
+ 
+@@ -103,6 +106,7 @@
+     }
+ }
+ 
++#[cfg(not(target_os = "kolibrios"))]
+ pub unsafe fn load_symbol_from_dylib<T: Copy>(
+     path: &Path,
+     sym_name: &str,
+@@ -145,3 +149,11 @@
+         }
+     }
+ }
++
++#[cfg(target_os = "kolibrios")]
++pub unsafe fn load_symbol_from_dylib<T: Copy>(
++    path: &Path,
++    _sym_name: &str,
++) -> Result<T, DylibError> {
++    Err(DylibError::DlOpen(path.display().to_string(), "native dynamic libraries are unsupported in the compiler prototype".into()))
++}
+--- a/compiler/rustc_sanitizers/src/ignorelist/ffi.rs
++++ b/compiler/rustc_sanitizers/src/ignorelist/ffi.rs
+@@ -3,7 +3,10 @@
+ use std::ptr;
+ use std::string::FromUtf8Error;
+ 
++#[cfg(not(target_os = "kolibrios"))]
+ use libc::size_t;
++#[cfg(target_os = "kolibrios")]
++use usize as size_t;
+ 
+ #[repr(C)]
+ #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+--- a/compiler/rustc_sanitizers/src/ignorelist/mod.rs
++++ b/compiler/rustc_sanitizers/src/ignorelist/mod.rs
+@@ -25,7 +25,7 @@
+         use std::ffi::CString;
+         let c_paths: Vec<CString> =
+             paths.iter().map(|p| CString::new(p.as_str()).unwrap()).collect();
+-        let c_ptrs: Vec<*const libc::c_char> = c_paths.iter().map(|c| c.as_ptr()).collect();
++        let c_ptrs: Vec<*const core::ffi::c_char> = c_paths.iter().map(|c| c.as_ptr()).collect();
+ 
+         let mut inner = std::ptr::null_mut();
+         let err = ffi::build_string(|err| unsafe {
+--- a/compiler/rustc_session/src/config.rs
++++ b/compiler/rustc_session/src/config.rs
+@@ -1462,7 +1462,11 @@
+ 
+ impl Sysroot {
+     pub fn new(explicit: Option<PathBuf>) -> Sysroot {
+-        Sysroot { explicit, default: filesearch::default_sysroot() }
++        #[cfg(target_os = "kolibrios")]
++        let default = explicit.clone().unwrap_or_default();
++        #[cfg(not(target_os = "kolibrios"))]
++        let default = filesearch::default_sysroot();
++        Sysroot { explicit, default }
+     }
+ 
+     /// Return explicit sysroot if it was passed with `--sysroot`, or default sysroot otherwise.
+--- a/compiler/rustc_session/src/filesearch.rs
++++ b/compiler/rustc_session/src/filesearch.rs
+@@ -257,9 +257,9 @@
+     Ok(rustc_fs_util::fix_windows_verbatim_for_gcc(&path))
+ }
+ 
+-#[cfg(target_os = "wasi")]
++#[cfg(any(target_os = "wasi", target_os = "kolibrios"))]
+ pub unsafe fn dll_path(_function: *mut std::ffi::c_void) -> Result<PathBuf, String> {
+-    Err("dll_path is not supported on WASI".to_string())
++    Err("dll_path is not supported on this platform".to_string())
+ }
+ 
+ fn current_dll_path() -> Result<PathBuf, String> {
+--- a/compiler/rustc_span/Cargo.toml
++++ b/compiler/rustc_span/Cargo.toml
+@@ -22,3 +22,6 @@
+ tracing = "0.1"
+ unicode-width = "0.2.2"
+ # tidy-alphabetical-end
++
++[target.'cfg(target_os = "kolibrios")'.dependencies]
++blake3 = { version = "1.5.2", features = ["pure"] }
+--- a/compiler/rustc_target/src/spec/json.rs
++++ b/compiler/rustc_target/src/spec/json.rs
+@@ -17,6 +17,9 @@
+ impl Target {
+     /// Loads a target descriptor from a JSON object.
+     pub fn from_json(json: &str) -> Result<(Target, TargetWarnings), String> {
++        #[cfg(target_os = "kolibrios")]
++        eprintln!("TARGET JSON INPUT len={} edges={:?}/{:?}", json.len(),
++            json.as_bytes().first(), json.as_bytes().last());
+         let json_deserializer = &mut serde_json::Deserializer::from_str(json);
+ 
+         let json: TargetSpecJson =
+--- a/compiler/rustc_target/src/spec/mod.rs
++++ b/compiler/rustc_target/src/spec/mod.rs
+@@ -1407,6 +1407,7 @@
+     ("x86_64-unknown-netbsd", x86_64_unknown_netbsd),
+ 
+     ("i686-unknown-haiku", i686_unknown_haiku),
++    ("i686-unknown-kolibrios", i686_unknown_kolibrios),
+     ("x86_64-unknown-haiku", x86_64_unknown_haiku),
+ 
+     ("aarch64-unknown-helenos", aarch64_unknown_helenos),
+@@ -1860,6 +1861,7 @@
+         Hyperlight = "hyperlight",
+         Illumos = "illumos",
+         IOs = "ios",
++        Kolibrios = "kolibrios",
+         L4Re = "l4re",
+         Linux = "linux",
+         LynxOs178 = "lynxos178",
+--- /dev/null
++++ b/compiler/rustc_target/src/spec/targets/i686_unknown_kolibrios.rs
+@@ -0,0 +1,34 @@
++use crate::spec::{
++    Arch, Cc, LinkerFlavor, Lld, Os, PanicStrategy, RelocModel, RelroLevel, Target,
++    TargetMetadata, TargetOptions,
++};
++
++pub(crate) fn target() -> Target {
++    Target {
++        llvm_target: "i686-unknown-none-code32".into(),
++        metadata: TargetMetadata {
++            description: Some("32-bit x86 KolibriOS (experimental SDK)".into()),
++            tier: Some(3),
++            host_tools: Some(false),
++            std: Some(false),
++        },
++        pointer_width: 32,
++        data_layout: "e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-i128:128-f64:32:64-f80:32-n8:16:32-S128".into(),
++        arch: Arch::X86,
++        options: TargetOptions {
++            os: Os::Kolibrios,
++            cpu: "pentium".into(),
++            linker: Some("rust-lld".into()),
++            linker_flavor: LinkerFlavor::Gnu(Cc::No, Lld::Yes),
++            relocation_model: RelocModel::Static,
++            panic_strategy: PanicStrategy::Abort,
++            relro_level: RelroLevel::Off,
++            // No dynamic linking or rpath support in the experimental native runtime.
++            has_rpath: false,
++            disable_redzone: true,
++            max_atomic_width: Some(64),
++            singlethread: true,
++            ..Default::default()
++        },
++    }
++}
+--- a/library/std/build.rs
++++ b/library/std/build.rs
+@@ -17,7 +17,11 @@
+     println!("cargo::rustc-check-cfg=cfg(no_global_oom_handling)");
+ 
+     println!("cargo:rustc-check-cfg=cfg(restricted_std)");
+-    if target_os == "linux"
++    println!("cargo:rerun-if-env-changed=KOLIBRIOS_EXPERIMENTAL_STD");
++    let kolibrios_preview =
++        target_os == "kolibrios" && env::var("KOLIBRIOS_EXPERIMENTAL_STD").as_deref() == Ok("1");
++    if kolibrios_preview
++        || target_os == "linux"
+         || target_os == "android"
+         || target_os == "netbsd"
+         || target_os == "dragonfly"
+--- /dev/null
++++ b/library/std/src/sys/alloc/kolibrios.rs
+@@ -0,0 +1,43 @@
++// Minimal correctness-first process-heap backend. One OS allocation per
++// request; no claim of the throughput needed by a compiler.
++use crate::alloc::Layout;
++use crate::ptr::{self, null_mut};
++use crate::sync::atomic::{AtomicBool, Ordering};
++use crate::sys::pal::kolibrios::__rust_kos_misc as heap;
++
++static READY: AtomicBool = AtomicBool::new(false);
++
++pub unsafe fn alloc(layout: Layout) -> *mut u8 {
++    // This target is single-threaded; OS thread creation is not exposed.
++    if !READY.load(Ordering::Relaxed) {
++        if unsafe { heap(11, 0) } == 0 { return null_mut(); }
++        READY.store(true, Ordering::Relaxed);
++    }
++    let overhead = size_of::<usize>();
++    let align = layout.align().max(align_of::<usize>());
++    let Some(size) = layout.size().checked_add(overhead + align - 1) else { return null_mut() };
++    if size > i32::MAX as usize { return null_mut(); }
++    let raw = unsafe { heap(12, size as u32) } as *mut u8;
++    if raw.is_null() { return raw; }
++    // Leave room for the original pointer before the aligned address.
++    let start = unsafe { raw.add(overhead) };
++    let padding = start.align_offset(align);
++    let aligned = unsafe { start.add(padding) };
++    unsafe { aligned.cast::<*mut u8>().sub(1).write(raw) };
++    aligned
++}
++
++pub unsafe fn dealloc(ptr: *mut u8, _layout: Layout) {
++    let raw = unsafe { ptr.cast::<*mut u8>().sub(1).read() };
++    unsafe { heap(13, raw as u32) };
++}
++
++pub unsafe fn realloc(ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
++    unsafe { super::realloc_fallback(ptr, layout, size) }
++}
++
++pub unsafe fn alloc_zeroed(layout: Layout) -> *mut u8 {
++    let p = unsafe { alloc(layout) };
++    if !p.is_null() { unsafe { ptr::write_bytes(p, 0, layout.size()) }; }
++    p
++}
+--- a/library/std/src/sys/alloc/mod.rs
++++ b/library/std/src/sys/alloc/mod.rs
+@@ -64,6 +64,10 @@
+ }
+ 
+ cfg_select! {
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        use kolibrios as imp;
++    }
+     any(target_family = "unix", target_os = "wasi", target_os = "teeos", target_os = "trusty") => {
+         mod unix;
+         use unix as imp;
+--- a/library/std/src/sys/exit.rs
++++ b/library/std/src/sys/exit.rs
+@@ -93,6 +93,10 @@
+ 
+ pub fn exit(code: i32) -> ! {
+     cfg_select! {
++        target_os = "kolibrios" => {
++            let _ = code;
++            crate::sys::pal::kolibrios::exit()
++        }
+         target_os = "hermit" => unsafe { hermit_abi::exit(code) },
+         target_os = "linux" => unsafe {
+             unique_thread_exit();
+--- /dev/null
++++ b/library/std/src/sys/fs/kolibrios.rs
+@@ -0,0 +1,544 @@
++use crate::ffi::OsString;
++use crate::sync::Arc;
++use crate::fmt;
++use crate::fs::TryLockError;
++use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut, SeekFrom};
++use crate::path::{Path, PathBuf};
++pub use crate::sys::fs::common::{Dir, ExtraHomeDirs, ExtraMediaDirs};
++use crate::sys::time::SystemTime;
++use crate::sys::unsupported;
++
++use crate::{ffi::CString, sync::Mutex};
++
++pub struct File {
++    path: CString,
++    position: Mutex<u64>,
++    size_at_open: u64,
++    writable: bool,
++    readable: bool,
++}
++
++#[repr(C)]
++struct Request {
++    operation: u32,
++    offset: u32,
++    reserved: u32,
++    size: u32,
++    data: *const u8,
++    encoding: u32,
++    path: *const u8,
++}
++
++// The pointer must be writable for read/metadata, readable for write,
++// and valid for the ABI-selected length. The syscall completes synchronously.
++unsafe fn request(op: u32, offset: u32, data: *const u8, len: u32, path: &CString) -> (u32, usize) {
++    let packet = Request {
++        operation: op, offset, reserved: if op == 1 { 2 } else { 0 }, size: len, data, encoding: 3,
++        path: path.as_ptr().cast(),
++    };
++    let code: u32;
++    let count: u32;
++    unsafe {
++        core::arch::asm!(
++            "int 0x40",
++            inlateout("eax") 80u32 => code,
++            inlateout("ebx") &raw const packet as u32 => count,
++            options(nostack)
++        );
++    }
++    (code, count as usize)
++}
++
++fn fs_error(code: u32) -> io::Error {
++    use io::ErrorKind::*;
++    io::Error::from(match code {
++        2 => Unsupported,
++        5 => NotFound,
++        8 => StorageFull,
++        10 => PermissionDenied,
++        _ => Other,
++    })
++}
++
++#[derive(Clone, Debug)]
++pub struct FileAttr {
++    attributes: u32,
++    size: u64,
++}
++
++const DIR_HEADER: usize = 32;
++const DIR_STRIDE: usize = 560;
++const DIR_PAGE: usize = 8;
++
++pub struct ReadDir {
++    root: Arc<PathBuf>,
++    path: CString,
++    page: Box<[u8; DIR_HEADER + DIR_PAGE * DIR_STRIDE]>,
++    offset: u32,
++    cursor: usize,
++    count: usize,
++    eof: bool,
++}
++
++pub struct DirEntry {
++    root: Arc<PathBuf>,
++    name: OsString,
++    attr: FileAttr,
++}
++
++#[derive(Clone, Debug)]
++pub struct OpenOptions { read: bool, write: bool, append: bool, truncate: bool, create: bool, create_new: bool }
++
++#[derive(Copy, Clone, Debug, Default)]
++pub struct FileTimes {}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct FilePermissions(bool);
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
++pub struct FileType(u32);
++
++#[derive(Debug)]
++pub struct DirBuilder {}
++
++// Dummy Drops so that `needs_drop::<std::fs::File>()` etc. is true independent of platform,
++// avoiding a portability hazard.
++// The types not listed here are pure data and don’t implement Drop even when real.
++impl Drop for File {
++    fn drop(&mut self) {}
++}
++impl FileAttr {
++    fn parse(record: &[u8]) -> Self {
++        Self {
++            attributes: u32::from_le_bytes(record[..4].try_into().unwrap()),
++            size: u64::from_le_bytes(record[32..40].try_into().unwrap()),
++        }
++    }
++
++    pub fn size(&self) -> u64 { self.size }
++    pub fn perm(&self) -> FilePermissions { FilePermissions(self.attributes & 1 != 0) }
++    pub fn file_type(&self) -> FileType { FileType(self.attributes & 0x58) }
++    // KolibriOS provides wall-clock fields without a timezone. Do not invent
++    // UTC timestamps or a value for synthetic device and volume entries.
++    pub fn modified(&self) -> io::Result<SystemTime> { unsupported() }
++    pub fn accessed(&self) -> io::Result<SystemTime> { unsupported() }
++    pub fn created(&self) -> io::Result<SystemTime> { unsupported() }
++}
++
++impl FilePermissions {
++    pub fn readonly(&self) -> bool { self.0 }
++    pub fn set_readonly(&mut self, readonly: bool) { self.0 = readonly; }
++}
++
++impl FileTimes {
++    pub fn set_accessed(&mut self, _t: SystemTime) {}
++    pub fn set_modified(&mut self, _t: SystemTime) {}
++}
++
++impl FileType {
++    pub fn is_dir(&self) -> bool { self.0 & 0x10 != 0 && !self.is_symlink() }
++    pub fn is_file(&self) -> bool { self.0 == 0 }
++    pub fn is_symlink(&self) -> bool { self.0 & 0x40 != 0 }
++}
++
++impl ReadDir {
++    pub fn dir(&self) -> io::Result<Dir> { unsupported() }
++
++    fn refill(&mut self) -> io::Result<()> {
++        self.page.fill(0);
++        let (code, count) = unsafe {
++            request(1, self.offset, self.page.as_mut_ptr(), DIR_PAGE as u32, &self.path)
++        };
++        if code != 0 && code != 6 { return Err(fs_error(code)); }
++        let version = u32::from_le_bytes(self.page[..4].try_into().unwrap());
++        let header_count = u32::from_le_bytes(self.page[4..8].try_into().unwrap());
++        if version != 1 || count > DIR_PAGE || header_count != count as u32 {
++            return Err(io::ErrorKind::InvalidData.into());
++        }
++        self.offset = self.offset.checked_add(count as u32).ok_or(io::ErrorKind::InvalidData)?;
++        self.cursor = 0;
++        self.count = count;
++        self.eof = code == 6 || count < DIR_PAGE;
++        Ok(())
++    }
++}
++
++impl fmt::Debug for ReadDir {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("ReadDir").field("path", &self.root).finish_non_exhaustive()
++    }
++}
++
++impl Iterator for ReadDir {
++    type Item = io::Result<DirEntry>;
++
++    fn next(&mut self) -> Option<io::Result<DirEntry>> {
++        loop {
++            if self.cursor == self.count {
++                if self.eof { return None; }
++                if let Err(e) = self.refill() {
++                    self.eof = true;
++                    return Some(Err(e));
++                }
++                if self.count == 0 { return None; }
++            }
++            let start = DIR_HEADER + self.cursor * DIR_STRIDE;
++            self.cursor += 1;
++            let record = &self.page[start..start + DIR_STRIDE];
++            let attr = FileAttr::parse(record);
++            if attr.attributes & 8 != 0 { continue; }
++            // The legacy CD driver can emit overlong UTF-8 for Joliet.
++            // Request UTF-16LE names and decode strictly instead.
++            let mut units = [0; 260];
++            let mut end = None;
++            for (i, pair) in record[40..].chunks_exact(2).enumerate() {
++                let unit = u16::from_le_bytes([pair[0], pair[1]]);
++                if unit == 0 { end = Some(i); break; }
++                units[i] = unit;
++            }
++            let Some(end) = end else {
++                return Some(Err(io::ErrorKind::InvalidData.into()));
++            };
++            let Ok(name) = crate::string::String::from_utf16(&units[..end]) else {
++                return Some(Err(io::ErrorKind::InvalidData.into()));
++            };
++            if matches!(name.as_str(), "." | "..") { continue; }
++            if name.is_empty() || name.contains('/') || name.contains('\\') {
++                return Some(Err(io::ErrorKind::InvalidData.into()));
++            }
++            return Some(Ok(DirEntry { root: self.root.clone(), name: name.into(), attr }));
++        }
++    }
++}
++
++impl DirEntry {
++    pub fn path(&self) -> PathBuf { self.root.join(&self.name) }
++    pub fn file_name(&self) -> OsString { self.name.clone() }
++    pub fn metadata(&self) -> io::Result<FileAttr> { Ok(self.attr.clone()) }
++    pub fn file_type(&self) -> io::Result<FileType> { Ok(self.attr.file_type()) }
++}
++
++impl OpenOptions {
++    pub fn new() -> Self {
++        Self { read: false, write: false, append: false, truncate: false, create: false, create_new: false }
++    }
++    pub fn read(&mut self, value: bool) { self.read = value; }
++    pub fn write(&mut self, value: bool) { self.write = value; }
++    pub fn append(&mut self, value: bool) { self.append = value; }
++    pub fn truncate(&mut self, value: bool) { self.truncate = value; }
++    pub fn create(&mut self, value: bool) { self.create = value; }
++    pub fn create_new(&mut self, value: bool) { self.create_new = value; }
++}
++
++impl File {
++    pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
++        let read_only = opts.read && !opts.write && !opts.append && !opts.truncate
++            && !opts.create && !opts.create_new;
++        let create_truncate = opts.write && !opts.append && opts.truncate
++            && opts.create && !opts.create_new;
++        if !read_only && !create_truncate { return unsupported(); }
++        if create_truncate && opts.read {
++            workspace_output(path)?;
++        }
++        let path = absolute_path(path)?;
++        if create_truncate {
++            let empty = [0u8; 1];
++            let (code, written) = unsafe { request(2, 0, empty.as_ptr(), 0, &path) };
++            if code != 0 { return Err(fs_error(code)); }
++            if written != 0 { return Err(io::ErrorKind::InvalidData.into()); }
++            return Ok(Self { path, position: Mutex::new(0), size_at_open: 0, writable: true, readable: opts.read });
++        }
++        // BDFE (40-byte header + up to 520-byte volume label).
++        let mut info = [0; 560];
++        let (code, _) = unsafe { request(5, 0, info.as_mut_ptr(), 0, &path) };
++        if code != 0 { return Err(fs_error(code)); }
++        let attributes = u32::from_le_bytes(info[0..4].try_into().unwrap());
++        if attributes & 0x18 != 0 { return Err(io::ErrorKind::IsADirectory.into()); }
++        let size_at_open = u64::from_le_bytes(info[32..40].try_into().unwrap());
++        Ok(Self { path, position: Mutex::new(0), size_at_open, writable: false, readable: true })
++    }
++
++    pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
++        if !self.readable { return Err(io::ErrorKind::PermissionDenied.into()); }
++        if buf.is_empty() { return Ok(0); }
++        let mut pos = self.position.lock().map_err(|_| io::ErrorKind::Other)?;
++        let offset = u32::try_from(*pos).map_err(|_| io::ErrorKind::Unsupported)?;
++        let len = (u64::from(u32::MAX) + 1 - u64::from(offset))
++            .min(buf.len() as u64).min(u64::from(u32::MAX)) as usize;
++        let (code, read) = unsafe { request(0, offset, buf.as_mut_ptr(), len as u32, &self.path) };
++        if code != 0 && code != 6 { return Err(fs_error(code)); }
++        if read > len { return Err(io::ErrorKind::InvalidData.into()); }
++        *pos += read as u64;
++        Ok(read)
++    }
++
++    pub fn read_buf(&self, mut cursor: BorrowedCursor<'_, u8>) -> io::Result<()> {
++        let mut scratch = [0u8; 1024];
++        let capacity = cursor.capacity().min(scratch.len());
++        let read = self.read(&mut scratch[..capacity])?;
++        cursor.append(&scratch[..read]);
++        Ok(())
++    }
++
++    pub fn read_vectored(&self, bufs: &mut [IoSliceMut<'_>]) -> io::Result<usize> {
++        match bufs.iter_mut().find(|buf| !buf.is_empty()) {
++            Some(buf) => self.read(buf),
++            None => Ok(0),
++        }
++    }
++
++    pub fn size(&self) -> Option<io::Result<u64>> { (!self.writable).then_some(Ok(self.size_at_open)) }
++    pub fn tell(&self) -> io::Result<u64> {
++        self.position.lock().map(|pos| *pos).map_err(|_| io::ErrorKind::Other.into())
++    }
++    pub fn is_read_vectored(&self) -> bool { false }
++    pub fn is_write_vectored(&self) -> bool { false }
++    pub fn file_attr(&self) -> io::Result<FileAttr> {
++        query_attr(&self.path)
++    }
++
++    pub fn fsync(&self) -> io::Result<()> {
++        unsupported()
++    }
++
++    pub fn datasync(&self) -> io::Result<()> {
++        unsupported()
++    }
++
++    pub fn lock(&self) -> io::Result<()> {
++        unsupported()
++    }
++
++    pub fn lock_shared(&self) -> io::Result<()> {
++        unsupported()
++    }
++
++    pub fn try_lock(&self) -> Result<(), TryLockError> {
++        Err(TryLockError::Error(crate::sys::unsupported_err()))
++    }
++
++    pub fn try_lock_shared(&self) -> Result<(), TryLockError> {
++        Err(TryLockError::Error(crate::sys::unsupported_err()))
++    }
++
++    pub fn unlock(&self) -> io::Result<()> {
++        unsupported()
++    }
++
++    pub fn truncate(&self, _size: u64) -> io::Result<()> {
++        unsupported()
++    }
++
++    pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
++        if !self.writable { return Err(io::ErrorKind::PermissionDenied.into()); }
++        if buf.is_empty() { return Ok(0); }
++        let mut pos = self.position.lock().map_err(|_| io::ErrorKind::Other)?;
++        let offset = u32::try_from(*pos).map_err(|_| io::ErrorKind::Unsupported)?;
++        let len = (u64::from(u32::MAX) - u64::from(offset)).min(buf.len() as u64) as u32;
++        if len == 0 { return Err(io::ErrorKind::Unsupported.into()); }
++        let (code, written) = unsafe { request(3, offset, buf.as_ptr(), len, &self.path) };
++        if written > len as usize { return Err(io::ErrorKind::InvalidData.into()); }
++        *pos += written as u64;
++        match code {
++            0 => Ok(written),
++            8 if written != 0 => Ok(written),
++            _ => Err(fs_error(code)),
++        }
++    }
++
++    pub fn write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
++        match bufs.iter().find(|buf| !buf.is_empty()) {
++            Some(buf) => self.write(buf),
++            None => self.write(&[]),
++        }
++    }
++
++    pub fn flush(&self) -> io::Result<()> {
++        // No userspace buffer; this is not a guarantee of persistence.
++        Ok(())
++    }
++
++    pub fn seek(&self, how: SeekFrom) -> io::Result<u64> {
++        let mut pos = self.position.lock().map_err(|_| io::ErrorKind::Other)?;
++        let offset = match how {
++            SeekFrom::Start(offset) => Some(offset),
++            SeekFrom::Current(delta) => pos.checked_add_signed(delta),
++            SeekFrom::End(delta) => query_attr(&self.path)?.size().checked_add_signed(delta),
++        };
++        let offset = offset.filter(|offset| *offset <= u64::from(u32::MAX))
++            .ok_or(io::ErrorKind::InvalidInput)?;
++        *pos = offset;
++        Ok(offset)
++    }
++
++    pub fn duplicate(&self) -> io::Result<File> {
++        unsupported()
++    }
++
++    pub fn set_permissions(&self, _perm: FilePermissions) -> io::Result<()> {
++        unsupported()
++    }
++
++    pub fn set_times(&self, _times: FileTimes) -> io::Result<()> {
++        unsupported()
++    }
++}
++
++impl DirBuilder {
++    pub fn new() -> DirBuilder {
++        DirBuilder {}
++    }
++
++    pub fn mkdir(&self, p: &Path) -> io::Result<()> {
++        workspace_output(p)?;
++        let path = absolute_path(p)?;
++        match query_attr(&path) {
++            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
++            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
++            Err(e) => return Err(e),
++        }
++        // KolibriOS mkdir is idempotent. Only allow this prototype in the
++        // disposable compiler RAM disk; not an atomic create guarantee.
++        let (code, _) = unsafe { request(9, 0, crate::ptr::null(), 0, &path) };
++        if code == 0 { Ok(()) } else { Err(fs_error(code)) }
++    }
++}
++
++impl fmt::Debug for File {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("File").field("path", &self.path).finish_non_exhaustive()
++    }
++}
++
++fn absolute_path(path: &Path) -> io::Result<CString> {
++    let path = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
++    // Current-directory and handle-preserving semantics are not implemented.
++    if !path.starts_with('/') { return Err(io::ErrorKind::InvalidInput.into()); }
++    CString::new(path).map_err(|_| io::ErrorKind::InvalidInput.into())
++}
++
++pub fn readdir(p: &Path) -> io::Result<ReadDir> {
++    let path = absolute_path(p)?;
++    let mut dir = ReadDir {
++        root: Arc::new(p.to_path_buf()), path, page: Box::new([0; DIR_HEADER + DIR_PAGE * DIR_STRIDE]),
++        offset: 0, cursor: 0, count: 0, eof: false,
++    };
++    dir.refill()?;
++    Ok(dir)
++}
++
++pub fn unlink(p: &Path) -> io::Result<()> {
++    workspace_output(p)?;
++    let path = absolute_path(p)?;
++    if query_attr(&path)?.file_type().is_dir() {
++        return Err(io::ErrorKind::IsADirectory.into());
++    }
++    let (code, _) = unsafe { request(8, 0, crate::ptr::null(), 0, &path) };
++    if code == 0 { Ok(()) } else { Err(fs_error(code)) }
++}
++
++fn workspace_output(path: &Path) -> io::Result<&str> {
++    let path = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
++    let relative = path.strip_prefix("/tmp0/1/").ok_or(io::ErrorKind::Unsupported)?;
++    if relative.is_empty() || relative.split('/').any(|p| p.is_empty() || matches!(p, "." | "..")) {
++        return Err(io::ErrorKind::InvalidInput.into());
++    }
++    Ok(relative)
++}
++
++pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
++    workspace_output(old)?;
++    let relative = workspace_output(new)?;
++    let old = absolute_path(old)?;
++    let new_path = absolute_path(new)?;
++    // The verified native operation is rename to a new name, not replace.
++    match query_attr(&new_path) {
++        Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
++        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
++        Err(e) => return Err(e),
++    }
++    let partition_absolute = CString::new(crate::format!("/{relative}"))
++        .map_err(|_| io::ErrorKind::InvalidInput)?;
++    let (code, _) = unsafe { request(10, 0, partition_absolute.as_ptr().cast(), 0, &old) };
++    if code == 0 { Ok(()) } else { Err(fs_error(code)) }
++}
++
++pub fn rename_noreplace(_old: &Path, _new: &Path) -> io::Result<()> {
++    unsupported()
++}
++
++pub fn set_perm(_p: &Path, _perm: FilePermissions) -> io::Result<()> {
++    unsupported()
++}
++
++pub fn set_perm_nofollow(_p: &Path, _perm: FilePermissions) -> io::Result<()> {
++    unsupported()
++}
++
++pub fn set_times(_p: &Path, _times: FileTimes) -> io::Result<()> {
++    unsupported()
++}
++
++pub fn set_times_nofollow(_p: &Path, _times: FileTimes) -> io::Result<()> {
++    unsupported()
++}
++
++pub fn rmdir(_p: &Path) -> io::Result<()> {
++    unsupported()
++}
++
++pub fn remove_dir_all(_path: &Path) -> io::Result<()> {
++    unsupported()
++}
++
++pub fn exists(path: &Path) -> io::Result<bool> {
++    match stat(path) {
++        Ok(_) => Ok(true),
++        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
++        Err(e) => Err(e),
++    }
++}
++
++pub fn readlink(_p: &Path) -> io::Result<PathBuf> {
++    unsupported()
++}
++
++pub fn symlink(_original: &Path, _link: &Path) -> io::Result<()> {
++    unsupported()
++}
++
++pub fn link(_src: &Path, _dst: &Path) -> io::Result<()> {
++    unsupported()
++}
++
++pub fn stat(p: &Path) -> io::Result<FileAttr> {
++    let path = absolute_path(p)?;
++    query_attr(&path)
++}
++
++fn query_attr(path: &CString) -> io::Result<FileAttr> {
++    let mut record = [0; DIR_STRIDE];
++    let (code, _) = unsafe { request(5, 0, record.as_mut_ptr(), 0, path) };
++    if code == 0 { Ok(FileAttr::parse(&record)) } else { Err(fs_error(code)) }
++}
++
++pub fn lstat(_p: &Path) -> io::Result<FileAttr> {
++    unsupported()
++}
++
++pub fn canonicalize(_p: &Path) -> io::Result<PathBuf> {
++    unsupported()
++}
++
++pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
++    // Limit this subset to a fresh destination on the compiler's RAM scratch
++    // volume. Do not truncate a pre-existing path or a FAT alias.
++    workspace_output(from)?;
++    workspace_output(to)?;
++    if exists(to)? {
++        return Err(io::ErrorKind::AlreadyExists.into());
++    }
++    let mut input = crate::fs::File::open(from)?;
++    let mut output = crate::fs::File::create(to)?;
++    io::copy(&mut input, &mut output)
++}
+--- a/library/std/src/sys/fs/mod.rs
++++ b/library/std/src/sys/fs/mod.rs
+@@ -46,6 +46,10 @@
+     target_os = "vexos" => {
+         mod vexos;
+         use vexos as imp;
++    }
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        use kolibrios as imp;
+     }
+     _ => {
+         mod unsupported;
+--- a/library/std/src/sys/io/error/mod.rs
++++ b/library/std/src/sys/io/error/mod.rs
+@@ -31,7 +31,7 @@
+         mod xous;
+         pub use xous::*;
+     }
+-    any(target_os = "vexos", target_family = "wasm", target_os = "zkvm", target_os = "trusty") => {
++    any(target_os = "kolibrios", target_os = "vexos", target_family = "wasm", target_os = "zkvm", target_os = "trusty") => {
+         mod generic;
+         pub use generic::*;
+     }
+--- /dev/null
++++ b/library/std/src/sys/pal/unsupported/kolibrios.rs
+@@ -0,0 +1,39 @@
++// Initial single-threaded KolibriOS experiment. Int 0x40 uses the syscall ABI,
++// not the platform C ABI. Preserve callee-saved x86 registers called by Rust.
++use core::arch::global_asm;
++
++global_asm!(
++    ".global __rust_kos_misc",
++    "__rust_kos_misc:",
++    "push ebx",
++    "mov eax, 68",
++    "mov ebx, [esp + 8]",
++    "mov ecx, [esp + 12]",
++    "int 0x40",
++    "pop ebx",
++    "ret",
++    ".global __rust_kos_debug",
++    "__rust_kos_debug:",
++    "push ebx",
++    "mov eax, 63",
++    "mov ebx, 1",
++    "mov cl, [esp + 8]",
++    "int 0x40",
++    "pop ebx",
++    "ret",
++    ".global __rust_kos_exit",
++    "__rust_kos_exit:",
++    "mov eax, -1",
++    "int 0x40",
++    "ud2",
++);
++
++unsafe extern "C" {
++    pub fn __rust_kos_misc(subfunction: u32, param: u32) -> u32;
++    pub fn __rust_kos_debug(byte: u8);
++    fn __rust_kos_exit() -> !;
++}
++
++pub fn exit() -> ! {
++    unsafe { __rust_kos_exit() }
++}
+--- a/library/std/src/sys/pal/unsupported/mod.rs
++++ b/library/std/src/sys/pal/unsupported/mod.rs
+@@ -2,3 +2,6 @@
+ 
+ mod common;
+ pub use common::*;
++
++#[cfg(target_os = "kolibrios")]
++pub(crate) mod kolibrios;
+--- /dev/null
++++ b/library/std/src/sys/paths/kolibrios.rs
+@@ -0,0 +1,46 @@
++use crate::{ffi::OsStr, io, path::{Path, PathBuf}, str};
++
++pub fn getcwd() -> io::Result<PathBuf> {
++    let mut bytes = [0u8; 4096];
++    let len: u32;
++    // KolibriOS 30.5 returns the byte length including the NUL terminator.
++    unsafe {
++        core::arch::asm!(
++            "push esi",
++            "mov esi, 3",
++            "int 0x40",
++            "pop esi",
++            inlateout("eax") 30u32 => len,
++            in("ebx") 5u32,
++            in("ecx") bytes.as_mut_ptr(),
++            in("edx") bytes.len() as u32,
++        );
++    }
++    let len = len as usize;
++    if !(2..=bytes.len()).contains(&len) || bytes[len - 1] != 0 || bytes[0] != b'/' {
++        return Err(io::ErrorKind::InvalidData.into());
++    }
++    let path = str::from_utf8(&bytes[..len - 1]).map_err(|_| io::ErrorKind::InvalidData)?;
++    Ok(PathBuf::from(path))
++}
++
++pub struct SplitPathsRef<'a>(crate::slice::Split<'a, u8, fn(&u8) -> bool>);
++pub struct SplitPaths<'a>(SplitPathsRef<'a>);
++fn split_ref(input: &OsStr) -> SplitPathsRef<'_> {
++    SplitPathsRef(input.as_encoded_bytes().split(|b| *b == b':'))
++}
++pub fn split_paths(input: &OsStr) -> SplitPaths<'_> { SplitPaths(split_ref(input)) }
++pub fn split_paths_ref(input: &OsStr) -> Option<SplitPathsRef<'_>> { Some(split_ref(input)) }
++impl<'a> Iterator for SplitPathsRef<'a> {
++    type Item = &'a Path;
++    fn next(&mut self) -> Option<Self::Item> {
++        self.0.next().map(|bytes| {
++            // SAFETY: ASCII ':' marks a self-synchronizing boundary in this OsStr.
++            Path::new(unsafe { OsStr::from_encoded_bytes_unchecked(bytes) })
++        })
++    }
++}
++impl Iterator for SplitPaths<'_> {
++    type Item = PathBuf;
++    fn next(&mut self) -> Option<Self::Item> { self.0.next().map(Path::to_path_buf) }
++}
+--- a/library/std/src/sys/paths/mod.rs
++++ b/library/std/src/sys/paths/mod.rs
+@@ -8,6 +8,17 @@
+             pub use super::unsupported::{
+                 JoinPathsError, SplitPaths, SplitPathsRef, chdir, current_exe, home_dir,
+                 join_paths, split_paths, split_paths_ref,
++            };
++        }
++    }
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        #[expect(dead_code)]
++        mod unsupported;
++        mod imp {
++            pub use super::kolibrios::{SplitPaths, SplitPathsRef, getcwd, split_paths, split_paths_ref};
++            pub use super::unsupported::{
++                JoinPathsError, chdir, current_exe, home_dir, join_paths, temp_dir,
+             };
+         }
+     }
+--- a/library/std/src/sys/random/mod.rs
++++ b/library/std/src/sys/random/mod.rs
+@@ -98,6 +98,7 @@
+         target_os = "xous",
+         target_os = "vexos",
+         target_os = "l4re",
++        target_os = "kolibrios",
+     ) => {
+         // FIXME: finally remove std support for wasm32-unknown-unknown
+         // FIXME: add random data generation to xous
+@@ -115,6 +116,7 @@
+     target_os = "xous",
+     target_os = "vexos",
+     target_os = "l4re",
++        target_os = "kolibrios",
+ )))]
+ pub fn hashmap_random_keys() -> (u64, u64) {
+     let mut buf = [0; 16];
+--- a/library/std/src/sys/stdio/unsupported.rs
++++ b/library/std/src/sys/stdio/unsupported.rs
+@@ -63,11 +63,17 @@
+ impl io::Write for Stdout {
+     #[inline]
+     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
++        #[cfg(target_os = "kolibrios")]
++        for &byte in buf {
++            unsafe { crate::sys::pal::kolibrios::__rust_kos_debug(byte) };
++        }
+         Ok(buf.len())
+     }
+ 
+     #[inline]
+     fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
++        #[cfg(target_os = "kolibrios")]
++        for buf in bufs { self.write_all(buf)?; }
+         let total_len = bufs.iter().map(|b| b.len()).sum();
+         Ok(total_len)
+     }
+@@ -78,13 +84,13 @@
+     }
+ 
+     #[inline]
+-    fn write_all(&mut self, _buf: &[u8]) -> io::Result<()> {
+-        Ok(())
++    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
++        self.write(buf).map(|_| ())
+     }
+ 
+     #[inline]
+-    fn write_all_vectored(&mut self, _bufs: &mut [IoSlice<'_>]) -> io::Result<()> {
+-        Ok(())
++    fn write_all_vectored(&mut self, bufs: &mut [IoSlice<'_>]) -> io::Result<()> {
++        self.write_vectored(bufs).map(|_| ())
+     }
+ 
+     // Keep the default write_fmt so the `fmt::Arguments` are still evaluated.
+--- a/library/std/src/sys/thread_local/mod.rs
++++ b/library/std/src/sys/thread_local/mod.rs
+@@ -40,6 +40,7 @@
+         target_os = "zkvm",
+         target_os = "trusty",
+         target_os = "vexos",
++        target_os = "kolibrios",
+     ) => {
+         mod no_threads;
+         pub use no_threads::{EagerStorage, LazyStorage, thread_local_inner};
+@@ -119,6 +120,7 @@
+             target_os = "zkvm",
+             target_os = "trusty",
+             target_os = "vexos",
++        target_os = "kolibrios",
+         ) => {
+             pub(crate) fn enable() {
+                 // FIXME: Right now there is no concept of "thread exit" on
+--- /dev/null
++++ b/library/std/src/sys/time/kolibrios.rs
+@@ -0,0 +1,34 @@
++use crate::time::Duration;
++
++#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
++pub struct Instant(Duration);
++
++impl Instant {
++    pub fn now() -> Instant {
++        let lo: u32;
++        let hi: u32;
++        // KolibriOS syscall 26.10, wrapping only after 2^64 ns.
++        unsafe {
++            core::arch::asm!(
++                "int 0x40",
++                in("ebx") 10u32,
++                inlateout("eax") 26u32 => lo,
++                lateout("edx") hi,
++                options(nostack)
++            );
++        }
++        Instant(Duration::from_nanos(u64::from(lo) | (u64::from(hi) << 32)))
++    }
++
++    pub fn checked_sub_instant(&self, other: &Instant) -> Option<Duration> {
++        self.0.checked_sub(other.0)
++    }
++
++    pub fn checked_add_duration(&self, other: &Duration) -> Option<Instant> {
++        Some(Instant(self.0.checked_add(*other)?))
++    }
++
++    pub fn checked_sub_duration(&self, other: &Duration) -> Option<Instant> {
++        Some(Instant(self.0.checked_sub(*other)?))
++    }
++}
+--- a/library/std/src/sys/time/mod.rs
++++ b/library/std/src/sys/time/mod.rs
+@@ -17,6 +17,15 @@
+     any(target_os = "hermit", target_os = "teeos", target_family = "unix", target_os = "wasi") => {
+         mod unix;
+         use unix as imp;
++    }
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        #[expect(unused)]
++        mod unsupported;
++        mod imp {
++            pub use super::kolibrios::Instant;
++            pub use super::unsupported::{SystemTime, UNIX_EPOCH};
++        }
+     }
+     target_os = "vexos" => {
+         mod vexos;

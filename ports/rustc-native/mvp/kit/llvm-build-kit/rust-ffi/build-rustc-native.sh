@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+K=$(cd "$(dirname "$0")/.." && pwd)
+D=$(dirname "$K")
+cd "$D/.."
+. "$D/toolchain/toolchain.sh"
+export CARGO_TARGET_DIR="$D/target-driver" __CARGO_TESTS_ONLY_SRC_ROOT="$D/rust-src/library"
+export KOLIBRIOS_EXPERIMENTAL_STD=1 RUSTC_BOOTSTRAP=1 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
+export RUSTC_INSTALL_BINDIR=bin LLVM_RUSTLLVM=1 LLVM_COMPILER_IS_GNU_LIKE=1
+export CFG_DEFAULT_CODEGEN_BACKEND=llvm
+V=$("$RUSTC" -vV)
+export CFG_RELEASE="$(echo "$V" | sed -n 's/^release: //p')"
+export CFG_VERSION="$(echo "$V" | head -1 | cut -d' ' -f2-)" CFG_RELEASE_CHANNEL=nightly
+export CFG_VER_HASH=3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1
+export CFG_VER_DATE="$(echo "$V" | sed -n 's/^commit-date: //p')" CFG_COMPILER_HOST_TRIPLE="${KOS_HOST_TRIPLE:-i686-driver}"
+export LLVM_CONFIG="$K/rust-ffi/llvm-config-kolibri"
+export REAL_LIBRARY_PATH_VAR=LD_LIBRARY_PATH REAL_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+export CXX_i686_driver=/usr/bin/g++ CC_i686_driver=/usr/bin/gcc AR_i686_driver=/usr/bin/ar
+export CXXFLAGS_i686_driver="-m32 -march=i686 -DLLVM_ON_KOLIBRIOS=1 -fno-pic -fno-pie -ffunction-sections -fdata-sections -Os -isystem $K/sysroot/usr/include/x86_64-linux-gnu -isystem /usr/include/x86_64-linux-gnu -isystem /usr/include/x86_64-linux-gnu/c++/14"
+export CFLAGS_i686_driver="-m32 -march=i686 -fno-pic -fno-pie"
+export LLVM_STATIC_STDCPP="$K/rust-ffi/runtime/libstdc++.a"
+export CARGO_TARGET_I686_DRIVER_RUSTFLAGS="--cfg getrandom_backend=\"custom\" -C link-arg=-T$D/driver-kex.ld -C link-arg=--static -C link-arg=$K/libkolibri-math.a -C link-arg=$K/libkolibri-pure-c.a"
+cd "$D/upstream-rust"
+exec cargo "${KOS_CARGO_SUBCOMMAND:-build}" --locked --manifest-path compiler/rustc/Cargo.toml --features llvm --target "$D/i686-driver.json" -Zjson-target-spec -Zbuild-std=std,panic_abort -Zbuild-std-features=compiler-builtins-mem -j 5 "$@"

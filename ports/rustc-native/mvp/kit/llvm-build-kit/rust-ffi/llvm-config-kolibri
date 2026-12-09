@@ -1,0 +1,26 @@
+#!/bin/bash
+set -eu
+K=$(cd "$(dirname "$0")/.." && pwd)
+config="$K/rust-ffi/native-query/bin/llvm-config"
+components=(ipo bitreader bitwriter linker asmparser lto coverage instrumentation x86)
+for opt in "$@"; do
+  case "$opt" in
+    --components)
+      available=$("$config" --components)
+      for c in "${components[@]}"; do
+        [[ " $available " == *" $c "* ]] || exit 1
+        printf '%s ' "$c"
+      done
+      printf '\n'
+      exit ;;
+    --libs|--libnames|--libfiles)
+      exec "$config" --link-static "$opt" "${components[@]}" ;;
+    --cxxflags)
+      printf '%s\n' "-I$K/source/llvm/include -I$K/guest/include -std=c++17 -fno-rtti -fno-exceptions -DLLVM_ON_KOLIBRIOS=1"
+      exit ;;
+    --ldflags)
+      printf '%s\n' "-L$K/guest/lib"
+      exit ;;
+  esac
+done
+exec "$config" "$@"
