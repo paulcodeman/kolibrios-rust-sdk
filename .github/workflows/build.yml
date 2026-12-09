@@ -1,0 +1,19 @@
+name: Build KolibriOS examples
+on: [push, pull_request]
+
+jobs:
+  examples:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y fasm
+      - run: rustup show
+      - run: sh test/fasm-build.sh
+      - run: python3 tools/build_kex.py --locked
+      - run: python3 tools/build_kex.py --locked --debug --out-dir target/kex-debug
+      - run: sh test/downstream.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kolibrios-rust-examples
+          path: target/kex/*.kex
+          if-no-files-found: error

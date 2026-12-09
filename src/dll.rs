@@ -1,51 +1,44 @@
-use crate::sys;
+use crate::{allocation, sys};
 use core::ffi::CStr;
 
 mod console;
 pub use console::Console;
 
 #[repr(C)]
-struct ImportTableEl {
-    pub func_name: *const u8,
-    pub func_addr: fn(),
+struct Export {
+    name: *const core::ffi::c_char,
+    address: *const (),
 }
 
 pub struct DLL {
-    table: *const ImportTableEl,
+    table: *const Export,
 }
 
 impl DLL {
-    pub fn load_dll(name: &CStr) -> Result<DLL, &'static str> {
-        unsafe {
-            let table = sys::load_dll(name.as_ptr() as *const u8);
-            if table.is_null() {
-                return Err("Library load error");
-            }
-
-            Ok(DLL {
-                table: table as *const ImportTableEl,
-            })
+    pub fn load_dll(name: &CStr) -> Result<Self, &'static str> {
+        allocation::init();
+        let table = unsafe { sys::load_dll(name.as_ptr().cast()) }.cast::<Export>();
+        if table.is_null() {
+            Err("Library load error")
+        } else {
+            Ok(Self { table })
         }
     }
 
     pub fn get_func(&self, name: &CStr) -> Result<*const (), &'static str> {
-        unsafe {
-            let mut i = 0;
-            loop {
-                let el = self.table.add(i);
-
-                // Ensure we don't dereference a null pointer
-                if el.is_null() {
-                    return Err("Function not found");
-                }
-
-                let cur_name = CStr::from_ptr((*el).func_name as *const i8);
-                if cur_name == name {
-                    return Ok((*el).func_addr as *const ());
-                }
-
-                i += 1;
+        // The OS returns a table of name/address pairs terminated by a null name.
+        let mut row = self.table;
+        loop {
+            let item = unsafe { &*row };
+            if item.name.is_null() {
+                return Err("Function not found");
             }
+            if unsafe { CStr::from_ptr(item.name) } == name {
+                return (!item.address.is_null())
+                    .then_some(item.address)
+                    .ok_or("Function address is null");
+            }
+            row = unsafe { row.add(1) };
         }
     }
 }

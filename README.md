@@ -21,22 +21,69 @@ git clone https://github.com/paulcodeman/kolibrios-rust-sdk.git
 cd kolibrios-rust-sdk
 ```
 
-The repository selects nightly Rust through `rust-toolchain`. Its custom target
-uses `build-std` for `core` and `alloc`, so the Rust source component is required.
-FASM must be on PATH; `cargo-make`, `cargo-binutils` and LLVM tools are needed by
-the example export task. With the selected nightly toolchain installed:
+Install [Rustup](https://rustup.rs/), Python 3 and FASM. Put FASM on
+your PATH. Rustup reads the checked-in version of nightly and installs
+`rust-src` and `llvm-tools-preview`. Run from the repository root:
 
 ```sh
-rustup component add rust-src llvm-tools-preview
-cargo install cargo-make cargo-binutils
-cargo make --profile production example hwa
+python3 tools/build_kex.py --locked
+python3 tools/build_kex.py --locked --example hwa
 ```
 
-This is the task defined in `Makefile.toml`; it exports `hwa.kex` in the repository
-root through `cargo objcopy`. Other declared examples include `console`, `dark`
-and `fs_demo`. Toolchain versions and custom-target support may require matching
-the development environment. Building or running KolibriOS binaries was not part
-of the documentation update.
+All examples are exported to `target/kex/` by default: `hwa`, `dark`,
+`console`, `bf`, and `fs_demo`. Use `--debug` for a debug build or
+`--out-dir` to choose another folder. Each export checks the MENUET01
+header, load size, entry point and stack bounds. The build stops on
+FASM errors rather than linking a previous syscall object. The older
+cargo-make export commands remain available.
+
+## Build a separate application
+
+1. Run `cargo new --bin --edition 2021 hello-kolibri`. Copy the SDK's
+   `rust-toolchain.toml`, `i686-kolibri.json`, `link.x` and
+   `.cargo/config.toml` into the corresponding locations in the new project.
+2. Add a path dependency on your SDK checkout and abort-on-panic profiles:
+
+```toml
+[dependencies]
+kos = { path = "../kolibrios-rust-sdk" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+```
+
+3. Use a freestanding entry point, for example:
+
+```rust
+#![no_std]
+#![no_main]
+
+use kos::system::debug_write;
+
+#[no_mangle]
+pub extern "C" fn kol_main() {
+    debug_write("Hello from Rust!\n");
+}
+```
+
+4. From the new project, run
+   `python3 ../kolibrios-rust-sdk/tools/build_kex.py --bin hello-kolibri`.
+   Launch `target/kex/hello-kolibri.kex` in KolibriOS and open its debug board.
+
+The SDK aligns the stack before calling `kol_main` and terminates the
+process if it returns. Use `core` and `alloc`, not `std`. Libraries that
+require a hosted OS, threads or sockets are not automatically portable.
+The current heap is for single-threaded applications. The examples cover
+windows, input, console and file reads; they do not imply all KolibriOS
+syscalls are supported. Console input is system-encoded (typically CP866);
+use `Console::read_line` for raw bytes and `fs::read_at` for UTF-8 paths.
+
+Run `sh test/fasm-build.sh` for the host-only FASM regression test and
+`sh test/downstream.sh` to check a separate Cargo app. Both scripts use
+POSIX shell; the Linux test does not certify Windows.
 
 ## Contributions and licensing
 

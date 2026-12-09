@@ -1,31 +1,90 @@
-use core::arch::asm;
+use core::{arch::asm, ffi::CStr};
 
-/// KolibriOS Function 70 — filesystem operations
-/// Passes a pointer to a FileInfo structure via ebx
-/// int 0x40 with eax=70 is the KolibriOS FS syscall
-
+/// Fields for a file operation. Paths use KolibriOS's default encoding (CP866
+/// unless an encoding marker is present). Use [`read_at`] for UTF-8 paths.
 #[repr(C, packed)]
 pub struct FileInfo {
-    pub func:       u32,   // 0 = read, 1 = read folder, 2 = create/write
-    pub param1:     u32,   // offset (low)
-    pub param2:     u32,   // offset (high) or flags
-    pub param3:     u32,   // bytes to read/write
-    pub buf:        *mut u8, // pointer to buffer
-    pub name:       *const u8, // pointer to filename (ASCIIZ)
+    pub func: u32,
+    pub param1: u32,
+    pub param2: u32,
+    pub param3: u32,
+    pub buf: *mut u8,
+    pub name: *const u8,
 }
 
-/// Opens/reads a file on KolibriOS using syscall eax=70
-/// Returns (eax_result, ebx_bytes_read)
-pub unsafe fn fs_read(info: *const FileInfo) -> (u32, u32) {
-    let eax_out: u32;
-    let ebx_out: u32;
+// Syscall 80 expects a full encoding DWORD before the path pointer.
+#[repr(C)]
+struct FileRequest {
+    func: u32,
+    offset: u32,
+    high: u32,
+    size: u32,
+    buffer: *mut u8,
+    encoding: u32,
+    path: *const u8,
+}
+
+#[cfg(target_pointer_width = "32")]
+const _: () = {
+    assert!(core::mem::size_of::<FileRequest>() == 28);
+    assert!(core::mem::offset_of!(FileRequest, encoding) == 20);
+    assert!(core::mem::offset_of!(FileRequest, path) == 24);
+};
+
+fn call(request: &FileRequest) -> (u32, u32) {
+    let code: u32;
+    let bytes: u32;
     unsafe {
         asm!(
             "int 0x40",
-            inlateout("eax") 70u32 => eax_out,
-            inlateout("ebx") info as u32 => ebx_out,
+            inlateout("eax") 80u32 => code,
+            inlateout("ebx") request as *const FileRequest as u32 => bytes,
             options(nostack)
         );
     }
-    (eax_out, ebx_out)
+    (code, bytes)
+}
+
+/// Calls the raw file operation; returns (status, transferred bytes).
+///
+/// # Safety
+/// `info` and every pointer in the request must be valid for the selected
+/// operation, including the zero-terminated path and the full buffer length.
+pub unsafe fn fs_read(info: *const FileInfo) -> (u32, u32) {
+    let info = &*info;
+    call(&FileRequest {
+        func: info.func,
+        offset: info.param1,
+        high: info.param2,
+        size: info.param3,
+        buffer: info.buf,
+        encoding: 0,
+        path: info.name,
+    })
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FileError(pub u32);
+
+/// Reads bytes at a byte offset using a UTF-8, NUL-terminated path.
+/// A short read (including EOF) is successful and returns its actual length.
+pub fn read_at(path: &CStr, offset: u32, buffer: &mut [u8]) -> Result<usize, FileError> {
+    if buffer.is_empty() {
+        return Ok(0);
+    }
+    let size = buffer.len();
+    let (status, read) = call(&FileRequest {
+        func: 0,
+        offset,
+        high: 0,
+        size: size as u32,
+        buffer: buffer.as_mut_ptr(),
+        encoding: 3,
+        path: path.as_ptr().cast(),
+    });
+    if status == 0 || status == 6 {
+        Ok((read as usize).min(size))
+    } else {
+        Err(FileError(status))
+    }
 }
