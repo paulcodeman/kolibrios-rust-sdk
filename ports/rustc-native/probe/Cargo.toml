@@ -1,0 +1,20 @@
+[package]
+name = "kolibri-std-probe"
+version = "0.1.0"
+edition = "2021"
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = "thin"
+[profile.dev]
+panic = "abort"
+
+[dependencies]
+rustc_lexer = { path = "../rustc_lexer" }
+
+[[bin]]
+name = "lexer-host"
+path = "src/bin-host.rs"
+
+[features]
+guest-write-test = []

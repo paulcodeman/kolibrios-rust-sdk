@@ -1,0 +1,10 @@
+[build]
+target = "i686-kolibri.json"
+
+[unstable]
+build-std = ["std", "panic_abort"]
+build-std-features = ["compiler-builtins-mem"]
+json-target-spec = true
+
+[target.i686-kolibri]
+rustflags = ["-C", "link-arg=-Tlink.x"]

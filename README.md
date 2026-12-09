@@ -118,6 +118,12 @@ output are adapted. Tools that already isolate their logic from `std` need
 fewer changes. For larger programs, port dependencies and OS features one at
 a time; this SDK is not a drop-in `std` port.
 
+## Native compiler experiment
+
+[Run the upstream Rust tokenizer inside KolibriOS](ports/rustc-native/).
+This is an experimental std and lexer milestone, not a native rustc
+release. Normal cross-compilation is unchanged.
+
 ## Contributions and licensing
 
 Use this repository's [issues](https://github.com/paulcodeman/kolibrios-rust-sdk/issues)
