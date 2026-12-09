@@ -1,7 +1,6 @@
 #![no_std]
 
 mod modules;
-mod nanolibc;
 
 pub mod allocation;
 pub mod dll;

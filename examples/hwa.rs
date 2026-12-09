@@ -93,7 +93,7 @@ fn button_handler(c: &mut usize) {
 }
 
 #[no_mangle]
-fn kol_main() {
+pub extern "C" fn kol_main() {
     let mut c = 0;
 
     while let Some(ev) =

@@ -1,16 +1,19 @@
+ENTRY(_start)
+
 PATH_SIZE   = 1024;
 PARAMS_SIZE =  256;
 STACK_SIZE  = 1024*64;
 
 SECTIONS {
+  . = 0;
   hdr : {
     LONG(0x554e454D);
     LONG(0x31305445);
     LONG(1);                                               // Header version
-    LONG(kol_main);                                        // Program start
+    LONG(_start);                                        // Program start
     LONG(END);                                             // Image size
-    LONG(FILE_END + PATH_SIZE + PARAMS_SIZE + STACK_SIZE); // Required amount of memory
-    LONG(FILE_END + PATH_SIZE + PARAMS_SIZE + STACK_SIZE); // Stack
+    LONG(STACK_TOP); // Required amount of memory
+    LONG(STACK_TOP); // Stack
     LONG(FILE_END + PATH_SIZE);                            // Boot params
     LONG(FILE_END);                                        // Application path
   }
@@ -21,10 +24,10 @@ SECTIONS {
   }
 
   .data ALIGN(16) : {
-    *(.rodata.*)
+    *(.rodata .rodata.*)
     *(const)
     *(CONST)
-    *(.data)
+    *(.data .data.*)
     *(data)
   }
 
@@ -34,6 +37,7 @@ SECTIONS {
   .bss ALIGN(16) : {*(.bss .bss.* COMMON)}
 
   FILE_END = .;
+  STACK_TOP = ALIGN(FILE_END + PATH_SIZE + PARAMS_SIZE + STACK_SIZE, 16);
 
   /DISCARD/ : { *(.eh_frame*) }
 }

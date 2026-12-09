@@ -101,7 +101,7 @@ fn button_handler(invert: &mut bool) {
 }
 
 #[no_mangle]
-fn kol_main() {
+pub extern "C" fn kol_main() {
     let mut invert = false;
 
     while let Some(ev) =

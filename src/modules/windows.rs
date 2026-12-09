@@ -92,7 +92,7 @@ pub fn define_button(
         sys::define_button(
             start.x << 16 | size.width,
             start.y << 16 | size.height,
-            flags << 29 | id,
+            flags | id,
             color.unwrap_or(Color::rgb(255, 255, 255)).as_rgb_val(),
         );
     }
@@ -119,6 +119,7 @@ pub fn end_window_draw() {
 
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
+    debug_write("Rust application panicked\n");
     unsafe {
         sys::exit();
     }

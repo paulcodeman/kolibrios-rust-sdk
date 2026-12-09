@@ -1,25 +1,18 @@
-﻿#![no_std]
+#![no_std]
 #![no_main]
 
-use kos::fs::{FileInfo, fs_read};
-
-static FILENAME: &[u8] = b"/rd/1/readme.txt\0";
-static mut BUFFER: [u8; 256] = [0u8; 256];
+use kos::{dll::Console, fs::read_at};
 
 #[no_mangle]
-pub extern "C" fn kol_main() -> ! {
-    unsafe {
-        let info = FileInfo {
-            func:   0,
-            param1: 0,
-            param2: 0,
-            param3: 256,
-            buf:    BUFFER.as_mut_ptr(),
-            name:   FILENAME.as_ptr(),
-        };
-
-        let (_result, _bytes_read) = fs_read(&info as *const FileInfo);
+pub extern "C" fn kol_main() {
+    let console = Console::import(None).expect("console.obj");
+    console.init(u32::MAX, u32::MAX, u32::MAX, u32::MAX, c"Rust file demo");
+    let mut buffer = [0; 256];
+    // This file ships in the boot image used for the example.
+    match read_at(c"/sys/settings/autorun.dat", 0, &mut buffer) {
+        Ok(len) if len > 0 => console.write_string("File read OK"),
+        Ok(_) => console.write_string("File is empty"),
+        Err(_) => console.write_string("File read failed: /sys/settings/autorun.dat"),
     }
-
-    loop {}
+    console.exit(false);
 }

@@ -1,73 +1,80 @@
 #![no_std]
 #![no_main]
 
-use kos::{dll::Console, threads::exit};
-extern crate alloc;
+use kos::dll::Console;
 
-const TAPE_SIZE: usize = 30000;
+fn interpret(code: &[u8], console: &Console) -> Result<(), &'static str> {
+    let mut tape = [0u8; 30000];
+    let (mut cell, mut pc) = (0, 0);
+    let mut brackets = [0usize; 16];
+    let mut depth = 0;
+    for &command in code {
+        match command {
+            b'[' if depth == brackets.len() => return Err("Too many nested loops"),
+            b'[' => depth += 1,
+            b']' if depth == 0 => return Err("Unmatched ]"),
+            b']' => depth -= 1,
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return Err("Unmatched [");
+    }
 
-fn interpret_bf(code: &str) {
-    let mut tape = [0u8; TAPE_SIZE];
-    let mut ptr = 0;
-    let mut pc = 0;
-    let mut loop_stack = [0usize; 16];
-    let mut loop_stack_ptr = 0;
-
-    while pc < code.len() {
-        match code.as_bytes()[pc] as char {
-            '>' => ptr = (ptr + 1) % TAPE_SIZE,
-            '<' => ptr = (ptr + TAPE_SIZE - 1) % TAPE_SIZE,
-            '+' => tape[ptr] = tape[ptr].wrapping_add(1),
-            '-' => tape[ptr] = tape[ptr].wrapping_sub(1),
-            '.' => {
-                let con_lib = Console::import(None).unwrap();
-                con_lib.write_char(tape[ptr] as char);
+    // Keep an invalid or nonterminating sample from hanging the console demo.
+    for _ in 0..1_000_000 {
+        let Some(&command) = code.get(pc) else { return Ok(()) };
+        match command {
+            b'>' => cell = (cell + 1) % tape.len(),
+            b'<' => cell = (cell + tape.len() - 1) % tape.len(),
+            b'+' => tape[cell] = tape[cell].wrapping_add(1),
+            b'-' => tape[cell] = tape[cell].wrapping_sub(1),
+            b'.' => console.write_bytes(&tape[cell..cell + 1]),
+            b',' => {
+                let mut input = [0u8; 64];
+                tape[cell] = console.read_line(&mut input)
+                    .and_then(|line| line.first().copied()).unwrap_or(0);
             }
-            ',' => {
-                let con_lib = Console::import(None).unwrap();
-                tape[ptr] = con_lib.gets().as_bytes()[0];
-            }
-            '[' => {
-                if tape[ptr] == 0 {
-                    let mut open_brackets = 1;
-                    while open_brackets > 0 {
-                        pc += 1;
-                        if code.as_bytes()[pc] as char == '[' {
-                            open_brackets += 1;
-                        } else if code.as_bytes()[pc] as char == ']' {
-                            open_brackets -= 1;
-                        }
+            b'[' if tape[cell] == 0 => {
+                let mut nested = 1;
+                while nested != 0 {
+                    pc += 1;
+                    match code[pc] {
+                        b'[' => nested += 1,
+                        b']' => nested -= 1,
+                        _ => {}
                     }
-                } else {
-                    loop_stack[loop_stack_ptr] = pc;
-                    loop_stack_ptr += 1;
                 }
             }
-            ']' => {
-                if tape[ptr] != 0 {
-                    pc = loop_stack[loop_stack_ptr - 1];
-                } else {
-                    loop_stack_ptr -= 1;
-                }
+            b'[' => {
+                brackets[depth] = pc;
+                depth += 1;
             }
+            b']' if tape[cell] != 0 => pc = brackets[depth - 1],
+            b']' => depth -= 1,
             _ => {}
         }
         pc += 1;
     }
+    Err("Instruction limit reached")
 }
 
 #[no_mangle]
-pub fn kol_main() {
-    let con_lib = Console::import(None).unwrap();
-    con_lib.init(u32::MAX, u32::MAX, u32::MAX, u32::MAX, c"BrainF*ck");
-
+pub extern "C" fn kol_main() {
+    let console = Console::import(None).expect("console.obj");
+    console.init(u32::MAX, u32::MAX, u32::MAX, u32::MAX, c"BrainF*ck");
+    let mut input = [0u8; 1000];
     loop {
-        con_lib.write_string("Enter BF code: ");
-        let code = con_lib.gets();
-        interpret_bf(&code);
-        con_lib.write_string("\n");
+        console.write_string("Enter BF code: ");
+        let Some(line) = console.read_line(&mut input) else { break };
+        let end = line.iter().rposition(|b| !matches!(b, b'\r' | b'\n')).map_or(0, |i| i+1);
+        if end == 0 {
+            break;
+        }
+        if let Err(message) = interpret(&line[..end], &console) {
+            console.write_string(message);
+        }
+        console.write_string("\n");
     }
-
-    con_lib.exit(false);
-    exit();
+    console.exit(false);
 }

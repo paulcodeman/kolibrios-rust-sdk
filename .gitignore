@@ -1,2 +1,3 @@
 target/
 *.kex
+__pycache__/

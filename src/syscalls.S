@@ -2,7 +2,10 @@ format ELF
 
 include "src/func_constants.inc"
 
+extrn kol_main
+
 section '.text'
+    public _start
     public _exit
     public _start_window_draw
     public _end_window_draw
@@ -21,9 +24,14 @@ section '.text'
     public _load_dll
     public _set_event_mask
 
+_start:
+    cld
+    and esp, -16
+    call kol_main
 _exit:
     mov eax, SF_TERMINATE_PROCESS
     int 0x40
+    ud2
 
 _start_window_draw:
     push ebx
