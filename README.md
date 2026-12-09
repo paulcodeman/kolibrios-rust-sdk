@@ -37,6 +37,31 @@ header, load size, entry point and stack bounds. The build stops on
 FASM errors rather than linking a previous syscall object. The older
 cargo-make export commands remain available.
 
+## Native Windows (no WSL)
+
+Install [Rustup](https://rustup.rs/), Python 3, and the x64 MSVC toolchain
+from [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio)
+(the **Desktop development with C++** workload with a Windows SDK).
+The MSVC linker is for the Windows-hosted Cargo build script. Rust's LLD
+and LLVM tools produce the KolibriOS executable; Visual Studio is not
+the target runtime.
+
+Extract the [console build of FASM](https://flatassembler.net/download.php).
+In PowerShell, point the current session to its `FASM.EXE` (not `FASMW.EXE`):
+
+```powershell
+$env:FASM = 'C:\Tools\FASM\FASM.EXE'
+python tools/build_kex.py --locked
+python tools/build_kex.py --locked --example hwa
+python test/native-build.py
+```
+
+If `FASM.EXE` is already on PATH, omit `$env:FASM`. Outputs are in
+`target\kex` and run in KolibriOS, not in Windows. The same PowerShell
+command can build a separate project as described below, with `python`
+in place of `python3`. The Windows CI job checks an SDK checkout and a
+downstream project whose paths contain spaces.
+
 ## Build a separate application
 
 1. Run `cargo new --bin --edition 2021 hello-kolibri`. Copy the SDK's
