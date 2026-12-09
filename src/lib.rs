@@ -6,6 +6,7 @@ pub mod allocation;
 pub mod dll;
 pub mod sys;
 pub mod fs;
+pub mod launch;
 
 
 pub use modules::*;

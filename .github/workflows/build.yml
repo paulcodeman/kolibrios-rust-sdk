@@ -12,6 +12,7 @@ jobs:
       - run: python3 tools/build_kex.py --locked
       - run: python3 tools/build_kex.py --locked --debug --out-dir target/kex-debug
       - run: sh test/downstream.sh
+      - run: sh test/portable-wc.sh
       - uses: actions/upload-artifact@v4
         with:
           name: kolibrios-rust-examples
