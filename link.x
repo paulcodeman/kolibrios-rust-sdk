@@ -14,7 +14,7 @@ SECTIONS {
     LONG(END);                                             // Image size
     LONG(STACK_TOP); // Required amount of memory
     LONG(STACK_TOP); // Stack
-    LONG(FILE_END + PATH_SIZE);                            // Boot params
+    LONG(__kos_params);                            // Boot params
     LONG(FILE_END);                                        // Application path
   }
 
@@ -37,6 +37,7 @@ SECTIONS {
   .bss ALIGN(16) : {*(.bss .bss.* COMMON)}
 
   FILE_END = .;
+  __kos_params = FILE_END + PATH_SIZE;
   STACK_TOP = ALIGN(FILE_END + PATH_SIZE + PARAMS_SIZE + STACK_SIZE, 16);
 
   /DISCARD/ : { *(.eh_frame*) }

@@ -31,7 +31,7 @@ python3 tools/build_kex.py --locked --example hwa
 ```
 
 All examples are exported to `target/kex/` by default: `hwa`, `dark`,
-`console`, `bf`, and `fs_demo`. Use `--debug` for a debug build or
+`console`, `bf`, `fs_demo`, and `tiny_wc`. Use `--debug` for a debug build or
 `--out-dir` to choose another folder. Each export checks the MENUET01
 header, load size, entry point and stack bounds. The build stops on
 FASM errors rather than linking a previous syscall object. The older
@@ -84,6 +84,14 @@ use `Console::read_line` for raw bytes and `fs::read_at` for UTF-8 paths.
 Run `sh test/fasm-build.sh` for the host-only FASM regression test and
 `sh test/downstream.sh` to check a separate Cargo app. Both scripts use
 POSIX shell; the Linux test does not certify Windows.
+
+## Port an existing command-line tool in stages
+
+[Miniature `wc` port](ports/wc/README.md): the same Rust counting code runs in
+a host CLI and in KolibriOS. Only the entry point, filename source, reads and
+output are adapted. Tools that already isolate their logic from `std` need
+fewer changes. For larger programs, port dependencies and OS features one at
+a time; this SDK is not a drop-in `std` port.
 
 ## Contributions and licensing
 

@@ -71,3 +71,15 @@ impl Console {
         self.write_string(c.encode_utf8(&mut buf));
     }
 }
+
+/// Formatted output via `write!` / `writeln!`, without a hosted `std`.
+///
+/// The underlying console call does not report I/O errors; `Ok` means the
+/// text was passed to the console. Use ASCII or `write_bytes` with the native
+/// encoding for predictable rendering.
+impl core::fmt::Write for Console {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        self.write_string(text);
+        Ok(())
+    }
+}

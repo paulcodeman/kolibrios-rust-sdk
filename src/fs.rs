@@ -88,3 +88,37 @@ pub fn read_at(path: &CStr, offset: u32, buffer: &mut [u8]) -> Result<usize, Fil
         Err(FileError(status))
     }
 }
+
+/// Sequential UTF-8-path reader backed by offset reads, not an open file handle.
+/// As with [`read_at`], the underlying file can change between calls.
+pub struct FileReader<'a> {
+    path: &'a CStr,
+    offset: u64,
+    eof: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReadError {
+    File(FileError),
+    OffsetOverflow,
+}
+
+impl<'a> FileReader<'a> {
+    pub fn new(path: &'a CStr) -> Self {
+        Self { path, offset: 0, eof: false }
+    }
+
+    /// Returns bytes read, or zero at EOF. An empty buffer leaves state unchanged.
+    /// A stream that exceeds the SDK's 32-bit file offset range returns an error.
+    pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, ReadError> {
+        if buffer.is_empty() || self.eof {
+            return Ok(0);
+        }
+        let offset = u32::try_from(self.offset).map_err(|_| ReadError::OffsetOverflow)?;
+        let remaining = (u64::from(u32::MAX) + 1 - self.offset).min(buffer.len() as u64) as usize;
+        let bytes = read_at(self.path, offset, &mut buffer[..remaining]).map_err(ReadError::File)?;
+        self.offset += bytes as u64;
+        self.eof = bytes == 0;
+        Ok(bytes)
+    }
+}
