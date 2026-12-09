@@ -3,8 +3,9 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 case "${1:-}" in
     "") fixture=lexer ;;
+    --guest-directory-test) fixture=directory ;;
     --disposable-guest-write-test) fixture=writer ;;
-    *) echo "usage: $0 [--disposable-guest-write-test]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--disposable-guest-write-test | --guest-directory-test]" >&2; exit 2 ;;
 esac
 test "$#" -le 1
 cd "$root"
@@ -30,11 +31,11 @@ cd "$work"
 cargo +"$toolchain" run --locked --target "$host" --manifest-path "$work/probe/Cargo.toml" --bin lexer-host -- "$work/probe/fixtures/source.rs"
 cd "$work/probe"
 export __CARGO_TESTS_ONLY_SRC_ROOT="$work/rust-src/library" KOLIBRIOS_EXPERIMENTAL_STD=1
-if [ "$fixture" = writer ]; then
-    set -- --features guest-write-test
-else
-    set --
-fi
+case "$fixture" in
+    writer) set -- --features guest-write-test ;;
+    directory) set -- --features guest-dir-test ;;
+    *) set -- ;;
+esac
 cargo +"$toolchain" build --locked --release --bin kolibri-std-probe "$@"
 "$sysroot/lib/rustlib/$host/bin/llvm-objcopy" -O binary --strip-all     target/i686-kolibri/release/kolibri-std-probe "$work/$fixture.kex"
 mkdir -p "$root/out"

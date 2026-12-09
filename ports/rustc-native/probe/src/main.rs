@@ -35,14 +35,18 @@ fn main() {
     assert_eq!(std::fs::OpenOptions::new().write(true).open("/sys/settings/autorun.dat").unwrap_err().kind(), io::ErrorKind::Unsupported);
     #[cfg(feature = "guest-write-test")]
     verify_writes();
+    #[cfg(feature = "guest-dir-test")]
+    verify_directories();
     eprintln!("RUST STDERR: PASS");
     println!("RUST STD: PASS");
     let source = std::fs::read_to_string("/sys/LEXER.RS").unwrap();
     println!("RUSTC LEXER: PASS {} tokens", check::verify_lexing(&source));
     io::stdout().flush().unwrap();
-    #[cfg(feature = "guest-write-test")]
+    #[cfg(all(feature = "guest-write-test", not(feature = "guest-dir-test")))]
     unsafe { __proof_window(c"RUSTC WRITE: PASS".as_ptr().cast()) }
-    #[cfg(not(feature = "guest-write-test"))]
+    #[cfg(feature = "guest-dir-test")]
+    unsafe { __proof_window(c"RUSTC DIR: PASS".as_ptr().cast()) }
+    #[cfg(not(any(feature = "guest-write-test", feature = "guest-dir-test")))]
     unsafe { __proof_window(c"RUSTC LEXER: PASS".as_ptr().cast()) }
 }
 
@@ -86,4 +90,39 @@ fn verify_writes() {
     assert!(matches!(rejected.unwrap_err().kind(), io::ErrorKind::Unsupported | io::ErrorKind::PermissionDenied));
     println!("READ-ONLY CD: PASS");
     println!("RUSTC WRITE: PASS");
+}
+
+
+#[cfg(feature = "guest-dir-test")]
+fn verify_directories() {
+    use std::fs::{read, read_dir};
+    let root = "/rd/1/DIRTEST";
+    std::panic::set_hook(Box::new(|err| eprintln!("DIR FAIL: {err}")));
+    println!("DIR TEST: START");
+    let mut names = Vec::new();
+    for entry in read_dir(root).expect("open directory") {
+        let entry = entry.expect("decode directory record");
+        let name = entry.file_name().into_string().unwrap();
+        let kind = entry.file_type().unwrap();
+        if name == "EMPTY" {
+            assert!(kind.is_dir());
+            assert!(read_dir(entry.path()).unwrap().next().is_none());
+        } else {
+            assert!(kind.is_file());
+            assert_eq!(entry.metadata().unwrap().len(), 3);
+            assert_eq!(read(entry.path()).unwrap(), b"abc");
+        }
+        names.push(name);
+    }
+    names.sort();
+    let mut expected = (0..20).map(|i| format!("CASE{i:02}.TXT")).collect::<Vec<_>>();
+    expected.extend(["EMPTY".into(), "язык.txt".into()]);
+    expected.sort();
+    assert_eq!(names, expected);
+    assert_eq!(read_dir("/rd/1/DIRTEST/NO-SUCH").unwrap_err().kind(), io::ErrorKind::NotFound);
+    assert!(read_dir("/rd/1/DIRTEST/CASE00.TXT").is_err());
+    assert_eq!(read_dir("relative").unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    let cd = read_dir("/cd0/1").unwrap().collect::<io::Result<Vec<_>>>().unwrap();
+    assert!(cd.iter().any(|e| e.file_name().eq_ignore_ascii_case("readme.txt")));
+    println!("FAT12 + ISO DIR: PASS");
 }

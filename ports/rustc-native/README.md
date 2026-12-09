@@ -46,18 +46,39 @@ also reads the CD's `readme.txt` to distinguish a read-only device from
 an absent one. On success it displays `RUSTC WRITE: PASS`. The default
 `lexer.kex` does not write any files.
 
+### Optional read-only directory test
+
+```sh
+sh ports/rustc-native/rebuild.sh --guest-directory-test
+```
+
+With the same boot ISO and lexer fixture, add a `DIRTEST/EMPTY`
+subdirectory to the ISO boot RAM disk (mounted as `/rd/1`), files
+`DIRTEST/CASE00.TXT` through `DIRTEST/CASE19.TXT`, and `DIRTEST/язык.txt`.
+Each file must contain the three bytes `abc`. Launch `directory.kex`
+from a read-only floppy or the RAM disk. The test visits multiple pages of entries, drops the
+special `.` and `..` entries, verifies UTF-8 names, type, size and
+readback, and checks an empty folder, a missing path, a file in place of
+a directory, and enumeration on the ISO. Success: `RUSTC DIR: PASS`.
+
 ## Boundaries and next work
 
 `std::fs` currently supports reads and create/truncate + sequential writes
 on absolute UTF-8 paths, within the 32-bit file offset range. It performs
 path-based calls, not native handle-preserving operations. It does not
-provide directory traversal, append, exclusive creation, seeking, or
-durability guarantees. Thread-local storage is a single-threaded prototype,
+provide append, exclusive creation, seeking or durability guarantees.
+Directory iteration supports absolute UTF-8 paths, and reports type and
+size from the returned directory records. Malformed names are errors;
+standalone path metadata and timestamps are not implemented. Thread-local storage is a single-threaded prototype,
 without OS randomness. Do not use this as a general or secure std port.
 
-Full rustc still needs directory and process support, command arguments,
-threading (or a deliberate single-thread adaptation: normal rustc spawns
+Full rustc still needs richer filesystem support, process launch, command
+arguments, threading (or a deliberate single-thread adaptation: normal rustc spawns
 a compilation thread even in its serial path), a native code-generation
-backend and a linker. See the [Rust target porting guide](https://rustc-dev-guide.rust-lang.org/building/new-target.html).
+backend and a linker. The end-to-end milestone is a genuine upstream
+`rustc.kex` accepting source in the guest, rejecting invalid Rust with
+diagnostics, and compiling valid Rust into a runnable `.kex` without any
+host compilation step for that source. This test is not yet possible.
+See the [Rust target porting guide](https://rustc-dev-guide.rust-lang.org/building/new-target.html).
 The upstream-derived patch uses Rust's [MIT](LICENSE-MIT) or
 [Apache-2.0](LICENSE-APACHE) license.

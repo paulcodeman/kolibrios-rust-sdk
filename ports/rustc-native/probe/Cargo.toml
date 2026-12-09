@@ -18,3 +18,4 @@ path = "src/bin-host.rs"
 
 [features]
 guest-write-test = []
+guest-dir-test = []
