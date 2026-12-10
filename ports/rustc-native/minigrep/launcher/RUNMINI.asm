@@ -25,7 +25,7 @@ start:
  call launch
  jmp .spawn_next
 .wait_begin:
- mov ebp,300
+ mov ebp,1200
 .wait:
  mov dword [stat_req+24],obj_ok
  mov eax,80
@@ -55,13 +55,68 @@ start:
  int 0x40
  mov eax,expobj
  call launch
- mov eax,startlld
- call launch
  mov eax,binstart
  call launch
- mov eax,startmatch
+ mov ebp,1200
+.wait_main:
+ mov dword [stat_req+24],main_ok
+ mov eax,80
+ mov ebx,stat_req
+ int 0x40
+ test eax,eax
+ jz .link
+ mov eax,5
+ mov ebx,10
+ int 0x40
+ dec ebp
+ jnz .wait_main
+ mov esi,main_timeout
+ jmp finish
+.link:
+ mov eax,startlld
+ call launch
+ mov ebp,800
+.wait_app:
+ mov dword [stat_req+24],app
+ mov eax,80
+ mov ebx,stat_req
+ int 0x40
+ test eax,eax
+ jnz .later_app
+ mov eax,80
+ mov ebx,read_kex
+ int 0x40
+ test eax,eax
+ jnz .later_app
+ cmp ebx,36
+ jne .later_app
+ cmp dword [kexhead],0x554e454d
+ jne .later_app
+ cmp dword [kexhead+4],0x31305445
+ jne .later_app
+ mov eax,[kexhead+16]
+ cmp [info+32],eax
+ jne .later_app
+ cmp dword [info+36],0
+ jne .later_app
+ ; The current linker invokes the same executable once without parameters.
+ mov eax,5
+ mov ebx,200
+ int 0x40
+ mov esi,complete_kex
+ call print
+ mov dword [exec_req+8],match_params
+ mov eax,app
  call launch
  jmp done
+.later_app:
+ mov eax,5
+ mov ebx,15
+ int 0x40
+ dec ebp
+ jnz .wait_app
+ mov esi,app_timeout
+ jmp finish
 .stale:
  mov esi,stale
  jmp finish
@@ -95,12 +150,13 @@ print:
 align 4
 stat_req: dd 5,0,0,0,info,3,0
 exec_req: dd 7,0,0,0,0,3,0
-stale_paths: dd minilib,libmeta,obj_ok,meta_ok,mainobj,app,ramlib,rammeta,ramobj,0
+stale_paths: dd minilib,libmeta,obj_ok,meta_ok,mainobj,main_ok,app,ramlib,rammeta,ramobj,0
 first_steps: dd expmo,expmm,metastart,0
 minilib: db '/hd0/1/MINILIB.O',0
 libmeta: db '/hd0/1/libminigrep.rmeta',0
 obj_ok: db '/hd0/1/MINIOBJ.OK',0
 meta_ok: db '/hd0/1/MINIMETA.OK',0
+main_ok: db '/hd0/1/MAINOBJ.OK',0
 mainobj: db '/hd0/1/RESULT.O',0
 app: db '/hd0/1/RUSTAPP.KEX',0
 ramlib: db '/tmp0/1/minigrep.o',0
@@ -108,16 +164,21 @@ rammeta: db '/tmp0/1/libminigrep.rmeta',0
 ramobj: db '/tmp0/1/RESULT.O',0
 expmo: db '/hd0/1/EXPMO.KEX',0
 expmm: db '/hd0/1/EXPMM.KEX',0
-expobj: db '/hd0/1/EXPOBJ.KEX',0
+expobj: db '/hd0/1/EXPMAIN.KEX',0
 startlld: db '/hd0/1/STARTLLD.KEX',0
 metastart: db '/hd0/1/METAOBJ.KEX',0
 binstart: db '/hd0/1/BINSTART.KEX',0
-startmatch: db '/hd0/1/STARTMATCH.KEX',0
+read_kex: dd 0,0,0,36,kexhead,3,app
+match_params: db 'needle "/hd0/1/Текст с пробелами.txt"',0
+complete_kex: db 'NATIVE MINIGREP: COMPLETE KEX',10,0
+app_timeout: db 'MINIGREP BUILD: NO COMPLETE KEX',10,0
 stale: db 'STALE DISK',10,0
 timeout: db 'MINIGREP BUILD: NO LIBRARY OUTPUT',10,0
+main_timeout: db 'MINIGREP BUILD: NO MAIN OBJECT',10,0
 failed: db 'MINIGREP BUILD: COULD NOT START HELPER',10,0
 lib_ready: db 'MINIGREP BUILD: LIBRARY READY',10,0
 image_end:
 info: rb 128
+kexhead: rb 36
 rb 4096
 mem_end:

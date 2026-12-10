@@ -5,7 +5,8 @@ dd 1,start,end_image,end_mem,end_mem,0,0
 start:
  mov esi,entered
  call print_line
- mov esi,200
+ ; An optimized guest build can outlast the old 30-second waiter.
+ mov esi,800
 .wait:
  mov eax,80
  mov ebx,read_req

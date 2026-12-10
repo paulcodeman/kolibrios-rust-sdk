@@ -20,11 +20,15 @@ either minigrep source or link its executable.
    bash ports/rustc-native/minigrep/prepare.sh /tmp/kolibri-native-std /tmp/kolibri-native-minigrep
    ```
 
+   Add `--opt1` before the two paths to optimize both Rust crates. The
+   default leaves optimization off. Allow more time for `--opt1` under QEMU.
+
 3. Copy the contents to the root of a fresh FAT volume mounted as `/hd0/1`
    in KolibriOS. The QEMU test used a 256 MiB FAT32 partition and 512 MiB of
    RAM. Start a fresh guest so the RAM scratch disk is clean.
 4. Open `/sys/develop/board` and run `/hd0/1/RUNMINI.KEX` once. The helper
-   waits for both library outputs before launching compilation of the binary.
+   waits for both library outputs before starting the binary compile, then
+   starts the linker only after the main object has been exported.
    Look for `GUEST RUST NATIVE LINK: PASS`, then these two output lines:
 
    ```text
@@ -38,7 +42,7 @@ The test then launches the complete executable with the actual search
 arguments. Restart with a fresh volume and boot for another build; the
 launcher refuses to reuse intermediate output.
 
-The test uses unoptimized, single-codegen-unit objects and separate Rust
+The test uses single-codegen-unit objects (with optional level 1 optimization) and separate Rust
 metadata rather than native `.rlib` creation. It is not a native Cargo
 distribution or a complete `std` port. The separate [rlib fixture](../rlib/)
 checks native archive creation. For ordinary Cargo projects built
