@@ -10,12 +10,7 @@ jobs:
       - run: rustup show
       - run: sh test/fasm-build.sh
       - run: sh test/downstream.sh
-      - name: Test the example interpreter and byte counter
-        run: |
-          rustc --edition=2024 --test examples/bf.rs -o /tmp/bf-test
-          /tmp/bf-test
-          rustc --edition=2024 --test examples/tiny_wc.rs -o /tmp/wc-test
-          /tmp/wc-test
+      - run: python3 test/portable-examples.py
 
   # Build the official Win32 console binary from pinned source. CI is
   # independent of the availability of the upstream binary download server.
@@ -65,3 +60,4 @@ jobs:
           "FASM=$fasm" >> $env:GITHUB_ENV
       - run: rustup show
       - run: python test/native-build.py
+      - run: python test/portable-examples.py

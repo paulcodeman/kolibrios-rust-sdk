@@ -1,10 +1,8 @@
-//! Write to the stock KolibriOS console window, rather than the debug board.
-mod support;
-use support::Console;
+//! The same message goes to console.obj on KolibriOS, stdout on desktops.
+#[path = "app-port/src/lib.rs"]
+mod app_port;
+use app_port::Console;
 
-fn main() {
-    match Console::open(c"Rust console") {
-        Ok(console) => console.write(b"Hi from Rust!\n"),
-        Err(error) => eprintln!("{error}"),
-    }
+fn main() -> std::io::Result<()> {
+    Console::open(c"Rust console")?.write(b"Hi from Rust!\n")
 }

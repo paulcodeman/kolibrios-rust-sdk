@@ -33,7 +33,8 @@ and run the program. It prints `CROSS KOLIBRI STD: PASS`.
 - [Hello world](examples/hello.rs): a single file with `fn main()` and `println!`.
   This is the same source included in both cross kits.
 - [More examples](examples/): system console, Brainfuck, file reading,
-  line/word/byte counts, a window with a button counter, and a light/dark toggle.
+  line/word/byte counts, a button counter, and a light/dark toggle. The same
+  sources run on Windows and Linux with a terminal UI.
 - [Minigrep](ports/rustc-native/direct-link/minigrep/): the unchanged Rust Book
   example. It takes arguments and searches a text file. The native kit includes
   its source and a build launcher; on Linux it also builds with the

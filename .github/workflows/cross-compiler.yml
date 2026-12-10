@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/native-cross-preview, ci/shared-rust-preview, ci/modern-examples-preview]
+    branches: [main, ci/native-cross-preview, ci/shared-rust-preview, ci/portable-apps-preview]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'

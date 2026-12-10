@@ -1,5 +1,5 @@
 //! Count LF lines, ASCII words (C locale), and bytes in a file.
-use std::{env, fs::File, io::{self, Read}, path::PathBuf};
+use std::{fs::File, io::{self, Read}};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Counts {
@@ -29,8 +29,12 @@ fn count(mut input: impl Read) -> io::Result<Counts> {
 }
 
 fn main() {
-    let path = env::args_os().nth(1).map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/sys/settings/autorun.dat"));
+    let default = cfg!(target_os = "kolibrios").then_some("/sys/settings/autorun.dat");
+    let Some(path) = std::env::args_os().nth(1).map(std::path::PathBuf::from)
+        .or_else(|| default.map(std::path::PathBuf::from)) else {
+        eprintln!("Usage: tiny_wc PATH");
+        return;
+    };
     match File::open(&path).and_then(count) {
         Ok(total) => println!("Lines: {}  Words: {}  Bytes: {}", total.lines, total.words, total.bytes),
         Err(error) => eprintln!("Read failed: {}: {error}", path.display()),

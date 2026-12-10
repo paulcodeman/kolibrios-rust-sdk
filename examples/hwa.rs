@@ -1,36 +1,53 @@
-//! Open a real KolibriOS window and count button presses.
-mod support;
-use support::{button, draw, events, language, text, Event, CLOSE};
+//! Localized button counter with no platform-specific application state.
+#[path = "app-port/src/lib.rs"]
+mod app_port;
+use app_port::View;
 
-const COUNTER: u32 = 42;
+#[derive(Default)]
+struct Counter(u32);
 
-fn main() {
-    let mut presses = 0u32;
-    let language = language();
-    let redraw = |presses| {
-        let count = match language {
+impl Counter {
+    fn activate(&mut self) {
+        self.0 = self.0.saturating_add(1);
+    }
+
+    fn label(&self, language: u32) -> String {
+        let presses = self.0;
+        match language {
             3 => format!("Taste gedrückt: {presses} mal"),
             4 => format!("Кнопка нажата: {presses} раз"),
             5 => format!("Bouton pressé : {presses} fois"),
+            _ if presses == 1 => "Button pressed: 1 time".into(),
             _ => format!("Button pressed: {presses} times"),
-        };
-        draw(c"Hey Kolibri", (300, 180), 0xffffff, || {
-            text(10, 10, 0x662222, "Hello from Rust!");
-            text(10, 30, 0, &count);
-            button(10, 65, 110, 22, COUNTER, 0x80ff80);
-            text(17, 71, 0, "Count +1");
-        });
-    };
-    redraw(presses);
-    for event in events() {
-        match event {
-            Event::Redraw => redraw(presses),
-            Event::Button(CLOSE) => break,
-            Event::Button(COUNTER) => {
-                presses = presses.saturating_add(1);
-                redraw(presses);
-            }
-            _ => {}
         }
     }
+}
+
+fn main() -> std::io::Result<()> {
+    let mut counter = Counter::default();
+    let language = app_port::language();
+    app_port::run(|activated| {
+        if activated {
+            counter.activate();
+        }
+        app_port::render(View {
+            title: c"Hey Kolibri",
+            size: (300, 180),
+            lines: &["Hello from Rust!", &counter.label(language)],
+            action: "Count +1",
+            background: 0xffffff,
+            foreground: 0x141619,
+            accent: 0x80ff80,
+            action_text: 0,
+        })
+    })
+}
+
+#[test]
+fn action_only_changes_the_count_once() {
+    let mut counter = Counter::default();
+    assert_eq!(counter.label(1), "Button pressed: 0 times");
+    counter.activate();
+    assert_eq!(counter.label(1), "Button pressed: 1 time");
+    assert_eq!(counter.label(4), "Кнопка нажата: 1 раз");
 }

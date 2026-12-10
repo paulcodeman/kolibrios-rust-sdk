@@ -1,35 +1,28 @@
-//! Switch a real KolibriOS window between light and dark client palettes.
-mod support;
-use support::{button, draw, events, text, Event, CLOSE};
+//! A theme toggle: a native window on KolibriOS and a text view on desktops.
+#[path = "app-port/src/lib.rs"]
+mod app_port;
+use app_port::View;
 
-const TOGGLE: u32 = 42;
-
-fn redraw(dark: bool) {
-    let (background, foreground, accent, label) = if dark {
-        (0x20232b, 0xf2f3f5, 0x59488a, "Light mode")
-    } else {
-        (0xffffff, 0x141619, 0x6353a1, "Dark mode")
-    };
-    draw(c"Dark Mode Demo", (340, 170), background, || {
-        text(12, 16, foreground, "KolibriOS draws the window frame.");
-        text(12, 36, foreground, "The app switches its client colors.");
-        button(12, 68, 112, 22, TOGGLE, accent);
-        text(20, 74, 0xffffff, label);
-    });
-}
-
-fn main() {
+fn main() -> std::io::Result<()> {
     let mut dark = false;
-    redraw(dark);
-    for event in events() {
-        match event {
-            Event::Redraw => redraw(dark),
-            Event::Button(CLOSE) => break,
-            Event::Button(TOGGLE) => {
-                dark = !dark;
-                redraw(dark);
-            }
-            _ => {}
+    app_port::run(|activated| {
+        if activated {
+            dark = !dark;
         }
-    }
+        let (status, background, foreground, accent, action) = if dark {
+            ("Current theme: Dark", 0x20232b, 0xf2f3f5, 0x59488a, "Light mode")
+        } else {
+            ("Current theme: Light", 0xffffff, 0x141619, 0x6353a1, "Dark mode")
+        };
+        app_port::render(View {
+            title: c"Dark Mode Demo",
+            size: (340, 170),
+            lines: &[status, "The app switches its client colors."],
+            action,
+            background,
+            foreground,
+            accent,
+            action_text: 0xffffff,
+        })
+    })
 }

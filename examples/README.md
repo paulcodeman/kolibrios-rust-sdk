@@ -1,9 +1,10 @@
 # Rust examples for KolibriOS
 
-These are regular Rust programs with `fn main()`. They use the shared
-experimental KolibriOS standard library, not the freestanding SDK entry point.
+The same ordinary Rust sources run on Linux, Windows and KolibriOS. On
+Linux and Windows the UI examples have a terminal interface; on KolibriOS
+they use native windows and the stock console. Application logic is shared.
 
-| Source | What it demonstrates | Where to see the result |
+| Source | What it demonstrates | Where to see the result in KolibriOS |
 | --- | --- | --- |
 | [hello.rs](hello.rs) | Basic `println!` | Debug board |
 | [console.rs](console.rs) | Output in the system `console.obj` window | Console window |
@@ -15,7 +16,7 @@ experimental KolibriOS standard library, not the freestanding SDK entry point.
 
 Follow the [quick start](../README.md#quick-start-linux-and-windows) to get the
 cross kit. From its extracted directory, build any of these sources from this
-repository. Keep `support/` beside the example files when copying them.
+repository. Keep `app-port/` beside the example files when copying them.
 
 ```sh
 python3 compile-kex.py /path/to/kolibrios-rust-sdk/examples/hwa.rs -o HWA.KEX
@@ -29,7 +30,24 @@ absolute KolibriOS path, e.g. `"/hd0/1/Sample Data.txt"`, and default to
 `/sys/lib/console.obj`. In `bf`, enter one program per line; a blank line
 ends the session. The usual eight Brainfuck instructions are supported.
 
-The shared [support module](support/) only bridges native GUI and console
-APIs that are not in `std`. For a multi-crate project, see the
+On Linux or Windows, build for your own host instead (no KolibriOS kit needed):
+
+```sh
+rustc --edition=2024 examples/hwa.rs -o hwa
+./hwa
+```
+
+On Windows use `-o hwa.exe` and run `.\hwa.exe` in PowerShell.
+Press **Enter** to trigger the default action; type **q** to quit. Pass a path
+to the file examples on desktop, where the system boot file is not present.
+
+For a new port, keep the application state and file handling in ordinary
+Rust. Put UI and console calls behind [app-port](app-port/), a small library
+with two backends. You can use it as a Cargo path dependency; the standalone
+examples include the same source directly because the prebuilt KEX wrapper
+takes a single entry file. There is no separate KolibriOS copy of the
+application logic.
+
+For a multi-crate project, see the
 [unmodified Rust Book minigrep](../ports/rustc-native/direct-link/minigrep/),
 which also builds with the [Linux Cargo helper](../ports/cross-std/).
