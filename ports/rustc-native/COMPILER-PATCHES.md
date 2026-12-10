@@ -40,10 +40,17 @@ matching sysroot, then verify the resulting KEX using
 `KOS_KEX_CASE=process-status`. The higher-level linker tests cover missing
 reports and preservation of an existing output.
 
-This helper is not `std::process::Command` and does not provide redirected
-stdin/stdout/stderr, environment or current-directory controls. The next
-proof is that a guest parent can obtain clean `rustc -vV` and Cargo target
-information with EOF on stdin and independently captured stdout and stderr.
+The opt-in capture variant keeps stdout and stderr separate and uses EOF
+for stdin. It is not `std::process::Command`: only cooperating Rust KEX
+binaries are supported, and there is no stdin input, environment override
+or working-directory override. Output is bounded; missing terminal
+reports and incomplete streams fail closed. The cross-compiler CI exercises
+binary data larger than the IPC mailbox. The native
+`direct-link/cargo-process-probe.rs` fixture supports checking `rustc -vV`,
+a fatal CLI diagnostic, and the pinned Cargo target-info invocation. Build
+that probe with the matching cross kit, put it next to the native compiler
+and its sysroot on `/hd0/1`, copy `cargo-process.ARG` as `CARGO.ARG`, and
+run the probe. This does not run Cargo itself.
 
 ## Patch retirement gates
 

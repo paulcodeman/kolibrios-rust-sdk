@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result]
+    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
@@ -106,6 +106,8 @@ jobs:
             -o "result/APPUI-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/rustc-native/direct-link/process-status.rs \
             -o "result/PROCESS-$PLATFORM.KEX"
+          python unpacked/compile-kex.py ports/rustc-native/direct-link/process-capture.rs \
+            -o "result/CAPTURE-$PLATFORM.KEX"
           for name in bf console dark fs_demo hwa tiny_wc; do
             python unpacked/compile-kex.py "unpacked/examples/$name.rs" -o "$name.KEX"
           done
@@ -179,6 +181,8 @@ jobs:
               "downloads/cross-$platform/APPUI-$platform.KEX" stock.iso "proof-app-ui-$platform"
             KOS_KEX_CASE=process-status bash ports/cross-prebuilt/verify-kex.sh \
               "downloads/cross-$platform/PROCESS-$platform.KEX" stock.iso "proof-process-$platform"
+            KOS_KEX_CASE=process-capture bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/CAPTURE-$platform.KEX" stock.iso "proof-capture-$platform"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

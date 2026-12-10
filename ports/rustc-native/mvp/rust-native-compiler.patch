@@ -1022,3 +1022,18 @@
 +        },
 +    }
 +}
+--- a/compiler/rustc_span/src/fatal_error.rs
++++ b/compiler/rustc_span/src/fatal_error.rs
+@@ -13,6 +13,12 @@
+ 
+ impl FatalError {
+     pub fn raise(self) -> ! {
++        // A reported compiler error is not an unexpected panic. On targets
++        // without unwinding, exit with a failure status instead of aborting.
++        #[cfg(panic = "abort")]
++        std::process::exit(1);
++
++        #[cfg(not(panic = "abort"))]
+         std::panic::resume_unwind(Box::new(FatalErrorMarker))
+     }
+ }

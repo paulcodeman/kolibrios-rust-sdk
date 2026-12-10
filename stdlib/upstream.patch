@@ -127,44 +127,19 @@
  )))]
  pub fn hashmap_random_keys() -> (u64, u64) {
      let mut buf = [0; 16];
---- a/library/std/src/sys/stdio/unsupported.rs
-+++ b/library/std/src/sys/stdio/unsupported.rs
-@@ -63,11 +63,17 @@
- impl io::Write for Stdout {
-     #[inline]
-     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-+        #[cfg(target_os = "kolibrios")]
-+        for &byte in buf {
-+            unsafe { crate::sys::pal::kolibrios::__rust_kos_debug(byte) };
-+        }
-         Ok(buf.len())
+--- a/library/std/src/sys/stdio/mod.rs
++++ b/library/std/src/sys/stdio/mod.rs
+@@ -46,6 +46,10 @@
+         mod zkvm;
+         pub use zkvm::*;
      }
-
-     #[inline]
-     fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
-+        #[cfg(target_os = "kolibrios")]
-+        for buf in bufs { self.write_all(buf)?; }
-         let total_len = bufs.iter().map(|b| b.len()).sum();
-         Ok(total_len)
-     }
-@@ -78,13 +84,13 @@
-     }
-
-     #[inline]
--    fn write_all(&mut self, _buf: &[u8]) -> io::Result<()> {
--        Ok(())
-+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
-+        self.write(buf).map(|_| ())
-     }
-
-     #[inline]
--    fn write_all_vectored(&mut self, _bufs: &mut [IoSlice<'_>]) -> io::Result<()> {
--        Ok(())
-+    fn write_all_vectored(&mut self, bufs: &mut [IoSlice<'_>]) -> io::Result<()> {
-+        self.write_vectored(bufs).map(|_| ())
-     }
-
-     // Keep the default write_fmt so the `fmt::Arguments` are still evaluated.
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        pub use kolibrios::*;
++    }
+     _ => {
+         mod unsupported;
+         pub use unsupported::*;
 --- a/library/std/src/sys/thread_local/mod.rs
 +++ b/library/std/src/sys/thread_local/mod.rs
 @@ -40,6 +40,7 @@
