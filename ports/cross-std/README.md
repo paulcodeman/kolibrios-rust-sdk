@@ -33,7 +33,8 @@ subprocesses, sockets, threads and observable exit statuses are not covered by
 this stage. Programs with OS-specific dependencies may still need porting.
 No changes to the existing `no_std` SDK.
 
-The same kit directory is the source of the application target JSON,
-startup code and linker layout used when staging the native sysroot.
-The Linux and Windows [prebuilt host kits](../cross-prebuilt/) reuse that
-exact target bundle; they do not have a second version of KolibriOS std.
+The Linux and Windows cross kits and the native KolibriOS kit build their
+sysroot with [stage-sysroot.sh](kit/stage-sysroot.sh) from the current revision.
+Both cross jobs use the same staged artifact. They do not download a sysroot
+from an earlier release. The Cargo helper also uses this target, startup and
+standard-library source.

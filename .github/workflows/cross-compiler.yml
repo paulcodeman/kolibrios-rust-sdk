@@ -2,13 +2,16 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/native-cross-preview]
+    branches: [main, ci/native-cross-preview, ci/shared-rust-preview]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
       - 'ports/cross-prebuilt/**'
+      - 'examples/hello.rs'
       - 'ports/rustc-native/release/make-qemu-fixture.py'
-      - 'ports/cross-std/kit/**'
+      - 'ports/cross-std/**'
+      - 'ports/rustc-native/mvp/rust-native-mvp-source.patch'
+      - 'rust-toolchain.toml'
 concurrency:
   group: kolibrios-cross-${{ github.ref }}
   cancel-in-progress: true
@@ -17,7 +20,29 @@ permissions:
   contents: read
 
 jobs:
+  target:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build current shared KolibriOS target runtime
+        run: |
+          set -euo pipefail
+          bash ports/cross-std/kit/stage-sysroot.sh target
+          rust_library="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+          python3 ports/cross-std/kit/collect-crate-notices.py             "${CARGO_HOME:-$HOME/.cargo}" target/LICENSES/crates "$rust_library/Cargo.lock"
+          mkdir shared
+          (cd target; python3 -m zipfile -c ../shared/target.zip i686-unknown-kolibrios.json ENTRY.O RUSTAPP.LD SYSROOT LICENSES)
+          (cd shared; sha256sum target.zip > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: shared-target
+          path: shared/
+          if-no-files-found: error
+
   package:
+    needs: target
     strategy:
       fail-fast: false
       matrix:
@@ -42,12 +67,16 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.12"
-      - name: Fetch pinned host compiler and verified target sysroot
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: shared-target
+          path: shared
+      - name: Combine the pinned host compiler and shared target
         run: |
           set -euo pipefail
           curl -fLsS --retry 3 --max-time 180 "https://static.rust-lang.org/dist/2026-11-12/rustc-nightly-$HOST.tar.xz" -o rustc.tar.xz
-          curl -fLsS --retry 3 --max-time 180 https://github.com/paulcodeman/kolibrios-rust-sdk/releases/download/v0.1.0-alpha.1/kolibrios-rust-native-i686.zip -o target.zip
-          python ports/cross-prebuilt/stage-host.py "$HOST" rustc.tar.xz target.zip kit
+          (cd shared; sha256sum --strict -c SHA256SUMS)
+          python ports/cross-prebuilt/stage-host.py "$HOST" rustc.tar.xz shared/target.zip kit --target-sha256 "$(cut -d ' ' -f1 shared/SHA256SUMS)"
       - name: Verify the extracted release kit on its own host
         run: |
           set -euo pipefail

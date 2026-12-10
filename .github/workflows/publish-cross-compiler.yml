@@ -7,8 +7,7 @@ on:
         required: true
         type: string
       release_tag:
-        description: Existing alpha GitHub Release tag
-        default: v0.1.0-alpha.1
+        description: Existing alpha GitHub Release tag at the verified commit
         required: true
         type: string
 permissions: {}
@@ -42,6 +41,7 @@ jobs:
           sha=$(jq -er .head_sha verification.json)
           [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
           git merge-base --is-ancestor "$sha" HEAD
+          test "$sha" = "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets > release.json
           jq -e '
             .isPrerelease and (.isDraft | not) and

@@ -21,4 +21,7 @@ The included compiler is Rust nightly 2026-11-12, commit
 3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1; its target libraries must stay
 in sync. The wrapper compiles single binaries with standard fn main().
 It does not provide complete std, native Cargo or all crates and OS APIs.
-The original no_std SDK examples use kol_main and remain separate.
+The repository keeps the source of the bundled hello.rs in examples/.
+
+The two host kits get the same freshly built target artifact. The native
+KolibriOS kit uses the same [sysroot build script](../cross-std/kit/stage-sysroot.sh).

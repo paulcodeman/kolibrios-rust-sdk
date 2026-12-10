@@ -71,8 +71,8 @@ def build(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    target = parser.add_mutually_exclusive_group()
-    target.add_argument("--example", help="build one example (default: all examples)")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--example", help="build a named Cargo example in the current project")
     target.add_argument("--bin", help="build a binary in the current Cargo project")
     parser.add_argument("--debug", action="store_true", help="use the debug profile instead of release")
     parser.add_argument("--locked", action="store_true", help="require an up-to-date Cargo.lock")

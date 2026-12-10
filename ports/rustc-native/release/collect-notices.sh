@@ -26,35 +26,6 @@ trap 'rm -rf -- "$work"' EXIT
 fetch 'https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.5.orig.tar.gz' "$work/musl.tar.gz"
 echo "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4  $work/musl.tar.gz" | sha256sum --strict -c
 tar -xOf "$work/musl.tar.gz" musl-1.2.5/COPYRIGHT > "$out/musl/COPYRIGHT"
-python3 - "$rust" "${CARGO_HOME:-$HOME/.cargo}" "$out/crates" <<'PY'
-from pathlib import Path
-import shutil
-import sys
-import tomllib
-
-rust, cargo, out = map(Path, sys.argv[1:])
-pins = set()
-for lock in (rust / "Cargo.lock", rust / "library/Cargo.lock"):
-    if not lock.exists():
-        continue
-    for p in tomllib.loads(lock.read_text())["package"]:
-        if p.get("source") == "registry+https://github.com/rust-lang/crates.io-index":
-            pins.add(f"{p['name']}-{p['version']}")
-count = 0
-for crate in sorted((cargo / "registry/src").glob("*/*")):
-    if crate.name not in pins:
-        continue
-    texts = [
-        f for f in crate.iterdir()
-        if f.is_file() and not f.is_symlink() and f.stat().st_size <= 1024 * 1024
-        and f.name.upper().startswith(("LICENSE", "COPYING", "COPYRIGHT", "NOTICE", "UNLICENSE"))
-    ]
-    if texts:
-        target = out / crate.name
-        target.mkdir(exist_ok=True)
-        for f in texts:
-            shutil.copyfile(f, target / f.name)
-        count += 1
-assert count > 0, "Cargo registry license sources missing"
-print(f"Collected notices for {len(list(out.iterdir()))} pinned crates.")
-PY
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+python3 "$root/../../cross-std/kit/collect-crate-notices.py" \
+  "${CARGO_HOME:-$HOME/.cargo}" "$out/crates" "$rust/Cargo.lock" "$rust/library/Cargo.lock"

@@ -1,23 +1,15 @@
-name: Build KolibriOS examples
+name: Check KolibriOS SDK and downstream builds
 on: [push, pull_request]
 
 jobs:
-  examples:
+  linux-sdk:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y fasm
       - run: rustup show
       - run: sh test/fasm-build.sh
-      - run: python3 tools/build_kex.py --locked
-      - run: python3 tools/build_kex.py --locked --debug --out-dir target/kex-debug
       - run: sh test/downstream.sh
-      - run: sh test/portable-wc.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kolibrios-rust-examples
-          path: target/kex/*.kex
-          if-no-files-found: error
 
   # Build the official Win32 console binary from pinned source. CI is
   # independent of the availability of the upstream binary download server.
@@ -47,7 +39,7 @@ jobs:
 
   windows-native:
     needs: fasm-windows-bootstrap
-    name: Native Windows build
+    name: Windows SDK and downstream build
     runs-on: windows-2022
     defaults:
       run:
@@ -66,11 +58,4 @@ jobs:
           $fasm = (Resolve-Path '.fasm-bootstrap/FASM.EXE').Path
           "FASM=$fasm" >> $env:GITHUB_ENV
       - run: rustup show
-      - run: python tools/build_kex.py --locked
-      - run: python tools/build_kex.py --locked --debug --out-dir target/kex-debug
       - run: python test/native-build.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kolibrios-rust-examples-windows
-          path: "Rust SDK checkout/target/kex/*.kex"
-          if-no-files-found: error

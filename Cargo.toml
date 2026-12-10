@@ -4,21 +4,7 @@ version = "0.1.0"
 authors = ["Kitsu <mail@kitsu.me>", "Sweetbread"]
 edition = "2021"
 
-[[example]]
-name = "hwa"
-path = "examples/hwa.rs"
-
-[[example]]
-name = "console"
-path = "examples/console.rs"
-
-[[example]]
-name = "dark"
-path = "examples/dark.rs"
-
-[[example]]
-name = "fs_demo"
-path = "examples/fs_demo.rs"
+autoexamples = false
 
 [profile.release]
 opt-level = "z"
