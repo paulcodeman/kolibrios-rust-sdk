@@ -20,10 +20,6 @@ fn main() {
         assert_eq!(out.stderr, b"stderr\xff\n");
     }
     assert_eq!(
-        child.env("EXAMPLE", "value").output().unwrap_err().kind(),
-        io::ErrorKind::Unsupported,
-    );
-    assert_eq!(
         Command::new("not-on-path").output().unwrap_err().kind(),
         io::ErrorKind::Unsupported,
     );

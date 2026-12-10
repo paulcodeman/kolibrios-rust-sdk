@@ -15,12 +15,14 @@ guest_name, expect = {
     "hello": ("HELLO.KEX", "CROSS KOLIBRI STD: PASS"),
     "root-build": ("HELLO.KEX", "KOLIBRI ROOT BUILD: PASS"),
     "scratch-dir": ("HELLO.KEX", "KOLIBRI STD SCRATCH: PASS"),
+    "current-dir": ("bin/RELATIVE.KEX", "KOLIBRI WORKING DIR: PASS"),
     "current-exe": ("Run with spaces.KEX", "KOLIBRI CURRENT EXE: PASS"),
     "app-ui": ("HELLO.KEX", "KOLIBRI APP UI: PASS"),
     "command-output": ("HELLO.KEX", "KOLIBRI COMMAND OUTPUT: PASS"),
     "process-capture": ("HELLO.KEX", "KOLIBRI PROCESS CAPTURE: PASS"),
     "process-stream": ("HELLO.KEX", "KOLIBRI PROCESS STREAM: PASS"),
     "command-spawn": ("HELLO.KEX", "KOLIBRI COMMAND SPAWN: PASS"),
+    "command-context": ("HELLO.KEX", "KOLIBRI COMMAND CONTEXT: PASS"),
     "command-pipes": ("HELLO.KEX", "KOLIBRI COMMAND PIPES: PASS"),
     "file-times": ("HELLO.KEX", "KOLIBRI FILE TIMES: PASS"),
     "process-status": ("HELLO.KEX", "KOLIBRI PROCESS STATUS: PASS"),
@@ -47,6 +49,21 @@ with tempfile.TemporaryDirectory() as tmp:
         f.truncate((2048 + sectors) * 512)
     vol = f"{disk}@@1048576"
     sp.run([t/"mformat", "-i", vol, "-F", "-T", str(sectors), "::"], check=True)
+    if case == "current-dir":
+        for directory in ("bin", "project", "project/work dir", "project/work dir/данные"):
+            sp.run([t/"mmd", "-i", vol, f"::{directory}"], check=True)
+        for target, content in (
+            ("bin/input.txt", b"executable directory"),
+            ("project/work dir/input.txt", b"working directory"),
+            ("project/work dir/данные/имя файла.txt", b"nested UTF-8"),
+            ("project/parent.txt", b"parent directory"),
+        ):
+            data = d / "input.txt"
+            data.write_bytes(content)
+            sp.run([t/"mcopy", "-i", vol, data, f"::{target}"], check=True)
+        for index in range(10):
+            sp.run([t/"mcopy", "-i", vol, data,
+                    f"::project/work dir/данные/page{index}.txt"], check=True)
     sp.run([t/"mcopy", "-i", vol, app, f"::{guest_name}"], check=True)
     if case == "file-times":
         sp.run([t/"mmd", "-i", vol, "::TIMEDIR"], check=True)

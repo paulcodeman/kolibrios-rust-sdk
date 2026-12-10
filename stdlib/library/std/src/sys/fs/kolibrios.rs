@@ -244,7 +244,7 @@ impl File {
         if create_truncate && opts.read {
             workspace_output(path)?;
         }
-        let path = absolute_path(path)?;
+        let path = if read_only { read_path(path)? } else { absolute_path(path)? };
         if create_truncate {
             let empty = [0u8; 1];
             let (code, written) = unsafe { request(2, 0, empty.as_ptr(), 0, &path) };
@@ -416,13 +416,19 @@ impl fmt::Debug for File {
 
 fn absolute_path(path: &Path) -> io::Result<CString> {
     let path = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
-    // Current-directory and handle-preserving semantics are not implemented.
     if !path.starts_with('/') { return Err(io::ErrorKind::InvalidInput.into()); }
     CString::new(path).map_err(|_| io::ErrorKind::InvalidInput.into())
 }
 
+// Resolve once when opening. The kernel API reopens by name for subsequent
+// reads: changing CWD must not redirect an open File or ReadDir, but rename
+// and unlink do not have POSIX open-handle semantics.
+fn read_path(path: &Path) -> io::Result<CString> {
+    absolute_path(&crate::sys::paths::kolibri_absolute_path(path)?)
+}
+
 pub fn readdir(p: &Path) -> io::Result<ReadDir> {
-    let path = absolute_path(p)?;
+    let path = read_path(p)?;
     let mut dir = ReadDir {
         root: Arc::new(p.to_path_buf()), path, page: Box::new([0; DIR_HEADER + DIR_PAGE * DIR_STRIDE]),
         offset: 0, cursor: 0, count: 0, eof: false,
@@ -557,7 +563,7 @@ pub fn link(_src: &Path, _dst: &Path) -> io::Result<()> {
 }
 
 pub fn stat(p: &Path) -> io::Result<FileAttr> {
-    let path = absolute_path(p)?;
+    let path = read_path(p)?;
     query_attr(&path)
 }
 

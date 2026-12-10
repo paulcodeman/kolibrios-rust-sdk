@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console, ci/kolibri-command-output, ci/kolibri-file-times, ci/kolibri-native-sysroot, ci/kolibri-child-pipes, ci/kolibri-standard-linker-process]
+    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console, ci/kolibri-command-output, ci/kolibri-file-times, ci/kolibri-native-sysroot, ci/kolibri-child-pipes, ci/kolibri-standard-linker-process, ci/kolibri-command-context]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
@@ -118,6 +118,10 @@ jobs:
             -o "result/SPAWN-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/rustc-native/direct-link/command-pipes.rs \
             -o "result/PIPES-$PLATFORM.KEX"
+          python unpacked/compile-kex.py ports/rustc-native/direct-link/command-context.rs \
+            -o "result/CONTEXT-$PLATFORM.KEX"
+          python unpacked/compile-kex.py ports/cross-std/kit/relative-files-probe.rs \
+            -o "result/RELATIVE-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/cross-std/kit/wall-clock-probe.rs \
             -o "result/WALL-$PLATFORM.KEX"
           for name in bf console dark fs_demo hwa tiny_wc; do
@@ -205,6 +209,10 @@ jobs:
               "downloads/cross-$platform/SPAWN-$platform.KEX" stock.iso "proof-spawn-$platform"
             KOS_KEX_CASE=command-pipes bash ports/cross-prebuilt/verify-kex.sh \
               "downloads/cross-$platform/PIPES-$platform.KEX" stock.iso "proof-pipes-$platform"
+            KOS_KEX_CASE=command-context bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/CONTEXT-$platform.KEX" stock.iso "proof-context-$platform"
+            KOS_KEX_CASE=current-dir bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/RELATIVE-$platform.KEX" stock.iso "proof-cwd-$platform"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

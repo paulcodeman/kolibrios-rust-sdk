@@ -25,7 +25,7 @@ fn main() -> ExitCode {
     assert!(run_status_kex("/hd0/1/MISSING.KEX", "").is_err());
     assert_eq!(
         run_status_kex(exe, &"x".repeat(256)).unwrap_err().kind(),
-        std::io::ErrorKind::InvalidInput,
+        std::io::ErrorKind::ArgumentListTooLong,
     );
     println!("KOLIBRI PROCESS STATUS: PASS");
     ExitCode::SUCCESS

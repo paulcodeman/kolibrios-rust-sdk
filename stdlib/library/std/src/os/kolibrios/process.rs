@@ -10,10 +10,17 @@ use crate::io::{self, ErrorKind};
 use crate::sync::atomic::{AtomicBool, Ordering};
 use crate::sync::{Mutex, OnceLock, TryLockError};
 
+#[path = "process_context.rs"]
+pub(crate) mod context;
+
 const MAGIC: u32 = 0x5354_534B;
 const PREFIX: &[u8] = b"--status=";
 const CAPTURE_PREFIX: &[u8] = b"--capture-status=";
 const PIPE_PREFIX: &[u8] = b"--pipe-v1=";
+const CONTEXT_PREFIX: &[u8] = b"--spawn-v2=";
+const CONTEXT_REQUEST: u32 = u32::from_le_bytes(*b"KREQ");
+const CONTEXT_ERROR: u32 = u32::from_le_bytes(*b"KCER");
+const CONTEXT_DATA: u32 = u32::from_le_bytes(*b"KCTX");
 const READY: u32 = u32::from_le_bytes(*b"KRDY");
 const CREDIT: u32 = u32::from_le_bytes(*b"KCRD");
 const WINDOW: usize = 16 * 1024;
@@ -67,12 +74,14 @@ fn invalid(message: &'static str) -> io::Error {
 }
 
 pub(crate) fn take_parent(raw: &[u8]) -> io::Result<&[u8]> {
-    let (rest, capture, piped) = if let Some(rest) = raw.strip_prefix(PIPE_PREFIX) {
-        (rest, false, true)
+    let (rest, capture, handshake, context) = if let Some(rest) = raw.strip_prefix(CONTEXT_PREFIX) {
+        (rest, false, true, true)
+    } else if let Some(rest) = raw.strip_prefix(PIPE_PREFIX) {
+        (rest, false, true, false)
     } else if let Some(rest) = raw.strip_prefix(CAPTURE_PREFIX) {
-        (rest, true, false)
+        (rest, true, false, false)
     } else if let Some(rest) = raw.strip_prefix(PREFIX) {
-        (rest, false, false)
+        (rest, false, false, false)
     } else {
         return Ok(raw);
     };
@@ -85,10 +94,13 @@ pub(crate) fn take_parent(raw: &[u8]) -> io::Result<&[u8]> {
         .and_then(|p| u32::from_str_radix(p, 16).ok())
         .filter(|&p| p != 0)
         .ok_or_else(|| invalid("invalid status parent"))?;
-    let (pipes, args) = if piped {
-        let [b',', mask @ b'1'..=b'3', tail @ ..] = args else {
+    let (pipes, args) = if handshake {
+        let [b',', mask @ b'0'..=b'3', tail @ ..] = args else {
             return Err(invalid("invalid child pipe mask"));
         };
+        if !context && *mask == b'0' {
+            return Err(invalid("invalid child pipe mask"));
+        }
         (mask - b'0', tail)
     } else {
         (0, args)
@@ -99,10 +111,17 @@ pub(crate) fn take_parent(raw: &[u8]) -> io::Result<&[u8]> {
         args.strip_prefix(b" ").ok_or_else(|| invalid("invalid status parent separator"))?
     };
     let _ = COMPLETE_TO.set(Parent { pid, capture, pipes });
-    if piped {
+    if handshake {
         {
             let _guard = lock_inbox()?;
             init_inbox()?;
+        }
+        if context && let Err(error) = receive_context(pid, pipes) {
+            let mut packet = [0; 8];
+            packet[..4].copy_from_slice(&CONTEXT_ERROR.to_le_bytes());
+            packet[4..].copy_from_slice(&context::report_kind(error.kind()).to_le_bytes());
+            let _ = send_packet(pid, &packet);
+            return Err(error);
         }
         let mut ready = [0; 8];
         ready[..4].copy_from_slice(&READY.to_le_bytes());
@@ -110,6 +129,54 @@ pub(crate) fn take_parent(raw: &[u8]) -> io::Result<&[u8]> {
         send_packet(pid, &ready)?;
     }
     Ok(args)
+}
+
+fn receive_context(parent: u32, pipes: u8) -> io::Result<()> {
+    let mut request = [0; 8];
+    request[..4].copy_from_slice(&CONTEXT_REQUEST.to_le_bytes());
+    request[4..].copy_from_slice(&u32::from(pipes).to_le_bytes());
+    send_packet(parent, &request)?;
+    let mut config = None;
+    for _ in 0..3000 {
+        {
+            let _locked = lock_inbox()?;
+            let mut words = [0u32; WORDS];
+            let bound = unsafe { receive(inbox(), &mut words) };
+            visit_packets(&words, bound, |sender, packet| {
+                if sender != parent {
+                    return Ok(());
+                }
+                let [CONTEXT_DATA, size, payload @ ..] = packet else {
+                    return Err(invalid("invalid KolibriOS launch context frame"));
+                };
+                let size = *size as usize;
+                if config.is_some() || size > context::MAX || size.div_ceil(4) != payload.len() {
+                    return Err(invalid("invalid KolibriOS launch context frame"));
+                }
+                let mut bytes = payload.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>();
+                bytes.truncate(size);
+                config = Some(bytes);
+                Ok(())
+            })?;
+        }
+        if let Some(bytes) = config {
+            return context::install(&bytes);
+        }
+        if finished(parent) {
+            break;
+        }
+        sleep_tick();
+    }
+    Err(io::Error::new(ErrorKind::TimedOut, "child did not receive launch context"))
+}
+
+fn send_context(child: u32, bytes: &[u8]) -> io::Result<()> {
+    let mut packet = Vec::with_capacity(8 + bytes.len().next_multiple_of(4));
+    packet.extend_from_slice(&CONTEXT_DATA.to_le_bytes());
+    packet.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    packet.extend_from_slice(bytes);
+    packet.resize(8 + bytes.len().next_multiple_of(4), 0);
+    send_packet(child, &packet)
 }
 
 fn send_packet(parent: u32, packet: &[u8]) -> io::Result<()> {
@@ -262,19 +329,21 @@ pub(crate) fn own_pid() -> io::Result<u32> {
     if pid == 0 { Err(io::Error::other("received zero parent PID")) } else { Ok(pid) }
 }
 
-fn launch(program: &str, payload: &str, option: &str, pipes: u8) -> io::Result<u32> {
+fn launch(program: &str, payload: &str, option: &str, pipes: u8, context: bool) -> io::Result<u32> {
     if !program.starts_with('/') || program.bytes().any(|b| b < 32 || b == 127) {
         return Err(invalid("expected an absolute KEX path"));
     }
     let executable = CString::new(program)?;
     let parent = own_pid()?;
-    let params = if pipes != 0 {
+    let params = if context {
+        CString::new(format!("--spawn-v2={parent:08X},{pipes} {payload}"))?
+    } else if pipes != 0 {
         CString::new(format!("--pipe-v1={parent:08X},{pipes} {payload}"))?
     } else {
         CString::new(format!("{option}={parent:08X} {payload}"))?
     };
     if params.as_bytes().len() > 255 {
-        return Err(invalid("child parameter exceeds the loader limit"));
+        return Err(io::Error::new(ErrorKind::ArgumentListTooLong, "child parameter exceeds the loader limit"));
     }
     // Function 80/7 copies the given UTF-8 executable path and parameters.
     let launch = [7u32, 0, params.as_ptr() as u32, 0, 0, 3, executable.as_ptr() as u32];
@@ -312,7 +381,7 @@ fn run(
         return Err(io::Error::new(ErrorKind::WouldBlock, "standalone capture conflicts with a live child handle"));
     }
     init_inbox()?;
-    let child = launch(program, payload, if capture { "--capture-status" } else { "--status" }, 0)?;
+    let child = launch(program, payload, if capture { "--capture-status" } else { "--status" }, 0, false)?;
     let mut state = State::default();
     let mut words = [0u32; WORDS];
     for _ in 0..12000 {
@@ -394,6 +463,9 @@ struct PipeState {
 struct WaitState {
     pipes: [Option<PipeState>; 2],
     requested: u8,
+    context_pending: bool,
+    context_requested: bool,
+    context_error: Option<ErrorKind>,
     ready: bool,
     code: Option<i32>,
     invalid: bool,
@@ -408,7 +480,18 @@ impl WaitState {
             return;
         }
         match packet {
-            [READY, mask] if !self.ready && *mask == u32::from(self.requested) => {
+            [CONTEXT_REQUEST, mask] if self.context_pending && !self.context_requested
+                && *mask == u32::from(self.requested) =>
+            {
+                self.context_requested = true;
+            }
+            [CONTEXT_ERROR, code] if !self.ready && self.context_requested => {
+                self.context_error = context::read_kind(*code);
+                self.invalid = true;
+            }
+            [READY, mask] if !self.ready && !self.context_pending
+                && *mask == u32::from(self.requested) =>
+            {
                 self.ready = true;
             }
             [MAGIC, code] if self.ready => self.code = Some(*code as i32),
@@ -469,11 +552,11 @@ pub(crate) struct WaitHandle {
 }
 
 impl WaitHandle {
-    pub(crate) fn start(program: &str, payload: &str, pipes: u8) -> io::Result<Self> {
+    pub(crate) fn start(program: &str, payload: &str, pipes: u8, context: Option<&[u8]>) -> io::Result<Self> {
         let pid = {
             let _locked = lock_inbox()?;
             init_inbox()?;
-            let pid = launch(program, payload, "--status", pipes)?;
+            let pid = launch(program, payload, "--status", pipes, context.is_some())?;
             let mut children = CHILDREN.lock().unwrap();
             if children.contains_key(&pid) {
                 return Err(io::Error::other("process ID reused before previous child was reaped"));
@@ -481,7 +564,10 @@ impl WaitHandle {
             children.insert(pid, WaitState {
                 pipes: crate::array::from_fn(|ch| (pipes & (1 << ch) != 0).then(PipeState::default)),
                 requested: pipes,
-                ready: pipes == 0,
+                context_pending: context.is_some(),
+                context_requested: false,
+                context_error: None,
+                ready: pipes == 0 && context.is_none(),
                 code: None,
                 invalid: false,
                 waited: false,
@@ -489,7 +575,7 @@ impl WaitHandle {
             });
             pid
         };
-        if pipes != 0 && let Err(error) = Self::await_pipes(pid) {
+        if (pipes != 0 || context.is_some()) && let Err(error) = Self::await_pipes(pid, context) {
             CHILDREN.lock().unwrap().remove(&pid);
             // Do not retain orphaned output buffers after a failed handshake.
             return Err(error);
@@ -497,7 +583,7 @@ impl WaitHandle {
         Ok(Self { pid, result: None })
     }
 
-    fn await_pipes(pid: u32) -> io::Result<()> {
+    fn await_pipes(pid: u32, mut context: Option<&[u8]>) -> io::Result<()> {
         // The child's receiver must exist before we hand out a pipe
         // that the caller can immediately drop.
         for _ in 0..3000 {
@@ -510,8 +596,26 @@ impl WaitHandle {
                 if state.ready && !state.invalid {
                     return Ok(());
                 }
+                if let Some(kind) = state.context_error {
+                    return Err(io::Error::new(kind, "child rejected KolibriOS launch context"));
+                }
                 if exited || state.invalid {
-                    return Err(io::Error::other("child did not initialize cooperative pipes"));
+                    return Err(io::Error::other("child failed to initialize its launch context or pipes"));
+                }
+            }
+            if context.is_some() {
+                let send = {
+                    let mut children = CHILDREN.lock().unwrap();
+                    let state = children.get_mut(&pid).unwrap();
+                    if state.context_requested {
+                        state.context_pending = false;
+                        context.take()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(bytes) = send {
+                    send_context(pid, bytes)?;
                 }
             }
             sleep_tick();
@@ -560,6 +664,44 @@ impl Drop for WaitHandle {
 pub struct ChildPipe {
     pid: u32,
     channel: usize,
+}
+
+/// Read both pipes of an already launched cooperative KEX without blocking on
+/// either pipe individually. Per-channel bytes are delivered in order. An EOF
+/// event has an empty buffer and is delivered once per pipe; ordinary callbacks
+/// borrow a nonempty buffer until they return. A callback error closes both
+/// held pipes without killing the child.
+pub fn read_pipes(
+    stdout: crate::process::ChildStdout,
+    stderr: crate::process::ChildStderr,
+    visit: impl FnMut(CapturedStream, &[u8], bool) -> io::Result<()>,
+) -> io::Result<()> {
+    use crate::sys::AsInner;
+    pump_pipes(stdout.as_inner(), stderr.as_inner(), visit)
+}
+
+pub(crate) fn pump_pipes(
+    stdout: &ChildPipe,
+    stderr: &ChildPipe,
+    mut visit: impl FnMut(CapturedStream, &[u8], bool) -> io::Result<()>,
+) -> io::Result<()> {
+    let pipes = [(stdout, CapturedStream::Stdout), (stderr, CapturedStream::Stderr)];
+    let mut eof = [false; 2];
+    let mut buf = [0; 4096];
+    while !eof.iter().all(|&end| end) {
+        let mut progress = false;
+        for ((pipe, stream), end) in pipes.into_iter().zip(&mut eof) {
+            if !*end && let Some(n) = pipe.poll_read(&mut buf)? {
+                *end = n == 0;
+                visit(stream, &buf[..n], *end)?;
+                progress = true;
+            }
+        }
+        if !progress {
+            sleep_tick();
+        }
+    }
+    Ok(())
 }
 
 fn credit(pid: u32, channel: usize, amount: usize) -> io::Result<()> {

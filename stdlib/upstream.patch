@@ -103,12 +103,19 @@
 +        #[expect(dead_code)]
 +        mod unsupported;
 +        mod imp {
-+            pub use super::kolibrios::{SplitPaths, SplitPathsRef, current_exe, getcwd, split_paths, split_paths_ref};
++            pub use super::kolibrios::{SplitPaths, SplitPathsRef, chdir, current_exe, getcwd, split_paths, split_paths_ref, temp_dir};
 +            pub use super::unsupported::{
-+                JoinPathsError, chdir, home_dir, join_paths, temp_dir,
++                JoinPathsError, home_dir, join_paths,
              };
          }
      }
+@@ -73,3 +84,6 @@
+     JoinPathsError, SplitPaths, SplitPathsRef, chdir, current_exe, getcwd, home_dir, join_paths,
+     split_paths, split_paths_ref, temp_dir,
+ };
++
++#[cfg(target_os = "kolibrios")]
++pub use kolibrios::kolibri_absolute_path;
 --- a/library/std/src/sys/random/mod.rs
 +++ b/library/std/src/sys/random/mod.rs
 @@ -98,6 +98,7 @@
@@ -511,3 +518,24 @@
      _ => {
          mod unsupported;
          pub use unsupported::{
+--- a/library/std/src/sys/env/mod.rs
++++ b/library/std/src/sys/env/mod.rs
+@@ -5,6 +5,7 @@
+ #[cfg(any(
+     target_family = "unix",
+     target_os = "hermit",
++    target_os = "kolibrios",
+     target_os = "motor",
+     all(target_vendor = "fortanix", target_env = "sgx"),
+     target_os = "solid_asp3",
+@@ -55,6 +56,10 @@
+         mod zkvm;
+         pub use zkvm::*;
+     }
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        pub use kolibrios::*;
++    }
+     _ => {
+         mod unsupported;
+         pub use unsupported::*;

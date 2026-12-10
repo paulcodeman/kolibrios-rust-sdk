@@ -110,7 +110,7 @@
 +fn run_child(linker: &Path, job: &Path) -> io::Result<Output> {
 +    let response = format!("@{}", path(job)?);
 +    let start = Instant::now();
-+    let mut child = StdCommand::new(path(linker)?).arg(response).spawn()?;
++    let mut child = StdCommand::new(path(linker)?).env_clear().arg(response).spawn()?;
 +    loop {
 +        if let Some(status) = child.try_wait()? {
 +            return if status.success() {
