@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console, ci/kolibri-command-output]
+    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console, ci/kolibri-command-output, ci/kolibri-file-times]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
@@ -103,6 +103,8 @@ jobs:
             -o "result/EXEPATH-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/cross-std/kit/scratch-dir-probe.rs \
             -o "result/SCRATCH-$PLATFORM.KEX"
+          python unpacked/compile-kex.py ports/cross-std/kit/file-times-probe.rs \
+            -o "result/TIMES-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/cross-std/kit/app-ui-probe.rs \
             -o "result/APPUI-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/rustc-native/direct-link/process-status.rs \
@@ -111,6 +113,8 @@ jobs:
             -o "result/CAPTURE-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/rustc-native/direct-link/command-output.rs \
             -o "result/COMMAND-$PLATFORM.KEX"
+          python unpacked/compile-kex.py ports/cross-std/kit/wall-clock-probe.rs \
+            -o "result/WALL-$PLATFORM.KEX"
           for name in bf console dark fs_demo hwa tiny_wc; do
             python unpacked/compile-kex.py "unpacked/examples/$name.rs" -o "$name.KEX"
           done
@@ -178,6 +182,10 @@ jobs:
               "downloads/cross-$platform/EXEPATH-$platform.KEX" stock.iso "proof-exe-$platform"
             KOS_KEX_CASE=scratch-dir bash ports/cross-prebuilt/verify-kex.sh \
               "downloads/cross-$platform/SCRATCH-$platform.KEX" stock.iso "proof-scratch-$platform"
+            KOS_KEX_CASE=file-times bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/TIMES-$platform.KEX" stock.iso "proof-file-times-$platform"
+            KOS_KEX_CASE=wall-clock bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/WALL-$platform.KEX" stock.iso "proof-wall-clock-$platform"
             KOS_KEX_CASE=root-build bash ports/cross-prebuilt/verify-kex.sh \
               "downloads/cross-$platform/CLI-$platform.KEX" stock.iso "proof-cli-$platform"
             KOS_KEX_CASE=app-ui bash ports/cross-prebuilt/verify-kex.sh \

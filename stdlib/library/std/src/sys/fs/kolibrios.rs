@@ -6,6 +6,7 @@ use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut, SeekFrom};
 use crate::path::{Path, PathBuf};
 pub use crate::sys::fs::common::{Dir, ExtraHomeDirs, ExtraMediaDirs};
 use crate::sys::time::SystemTime;
+use crate::sys::time::kolibrios_calendar::{decode_time, encode_set_time};
 use crate::sys::unsupported;
 
 use crate::{ffi::CString, sync::Mutex};
@@ -64,6 +65,7 @@ fn fs_error(code: u32) -> io::Error {
 pub struct FileAttr {
     attributes: u32,
     size: u64,
+    times: [[u8; 8]; 3],
 }
 
 const DIR_HEADER: usize = 32;
@@ -90,7 +92,10 @@ pub struct DirEntry {
 pub struct OpenOptions { read: bool, write: bool, append: bool, truncate: bool, create: bool, create_new: bool }
 
 #[derive(Copy, Clone, Debug, Default)]
-pub struct FileTimes {}
+pub struct FileTimes {
+    accessed: Option<SystemTime>,
+    modified: Option<SystemTime>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilePermissions(bool);
@@ -112,17 +117,16 @@ impl FileAttr {
         Self {
             attributes: u32::from_le_bytes(record[..4].try_into().unwrap()),
             size: u64::from_le_bytes(record[32..40].try_into().unwrap()),
+            times: [8, 16, 24].map(|offset| record[offset..offset + 8].try_into().unwrap()),
         }
     }
 
     pub fn size(&self) -> u64 { self.size }
     pub fn perm(&self) -> FilePermissions { FilePermissions(self.attributes & 1 != 0) }
     pub fn file_type(&self) -> FileType { FileType(self.attributes & 0x58) }
-    // KolibriOS provides wall-clock fields without a timezone. Do not invent
-    // UTC timestamps or a value for synthetic device and volume entries.
-    pub fn modified(&self) -> io::Result<SystemTime> { unsupported() }
-    pub fn accessed(&self) -> io::Result<SystemTime> { unsupported() }
-    pub fn created(&self) -> io::Result<SystemTime> { unsupported() }
+    pub fn modified(&self) -> io::Result<SystemTime> { decode_time(self.times[2]) }
+    pub fn accessed(&self) -> io::Result<SystemTime> { decode_time(self.times[1]) }
+    pub fn created(&self) -> io::Result<SystemTime> { decode_time(self.times[0]) }
 }
 
 impl FilePermissions {
@@ -131,8 +135,8 @@ impl FilePermissions {
 }
 
 impl FileTimes {
-    pub fn set_accessed(&mut self, _t: SystemTime) {}
-    pub fn set_modified(&mut self, _t: SystemTime) {}
+    pub fn set_accessed(&mut self, time: SystemTime) { self.accessed = Some(time); }
+    pub fn set_modified(&mut self, time: SystemTime) { self.modified = Some(time); }
 }
 
 impl FileType {
@@ -379,8 +383,8 @@ impl File {
         unsupported()
     }
 
-    pub fn set_times(&self, _times: FileTimes) -> io::Result<()> {
-        unsupported()
+    pub fn set_times(&self, times: FileTimes) -> io::Result<()> {
+        set_file_times(&self.path, times)
     }
 }
 
@@ -475,8 +479,42 @@ pub fn set_perm_nofollow(_p: &Path, _perm: FilePermissions) -> io::Result<()> {
     unsupported()
 }
 
-pub fn set_times(_p: &Path, _times: FileTimes) -> io::Result<()> {
-    unsupported()
+pub fn set_times(p: &Path, times: FileTimes) -> io::Result<()> {
+    set_file_times(&absolute_path(p)?, times)
+}
+
+fn set_file_times(path: &CString, times: FileTimes) -> io::Result<()> {
+    let accessed = times.accessed.map(encode_set_time).transpose()?;
+    let modified = times.modified.map(encode_set_time).transpose()?;
+    // Syscall 80.6 replaces the attribute header, not just the requested
+    // timestamp. Preserve the exact flags, creation date and all other bytes.
+    // Like the experimental File handle, this operation is path-based.
+    let mut record = query_record(path)?;
+    if record[0] & 0x48 != 0 || (record[0] & 0x10 != 0 && !is_subdirectory(path)) {
+        return unsupported();
+    }
+    if accessed.is_none() && modified.is_none() {
+        return Ok(());
+    }
+    if let Some(accessed) = accessed {
+        record[16..24].copy_from_slice(&accessed);
+    }
+    if let Some(modified) = modified {
+        record[24..32].copy_from_slice(&modified);
+    }
+    let (code, _) = unsafe { request(6, 0, record.as_ptr(), 0, path) };
+    if code == 0 { Ok(()) } else { Err(fs_error(code)) }
+}
+
+// Timestamp setters are verified for real subdirectories, not the virtual
+// filesystem tree or a device's partition root. Do not accept dot components
+// that could alias a mount root without filesystem-level canonicalization.
+fn is_subdirectory(path: &CString) -> bool {
+    let path = path.as_bytes();
+    let mut parts = path.split(|&byte| byte == b'/').filter(|part| !part.is_empty());
+    let _device = parts.next();
+    let _partition = parts.next();
+    parts.next().is_some() && path.split(|&byte| byte == b'/').all(|part| part != b"." && part != b"..")
 }
 
 pub fn set_times_nofollow(_p: &Path, _times: FileTimes) -> io::Result<()> {
@@ -524,9 +562,13 @@ pub fn stat(p: &Path) -> io::Result<FileAttr> {
 }
 
 fn query_attr(path: &CString) -> io::Result<FileAttr> {
+    Ok(FileAttr::parse(&query_record(path)?))
+}
+
+fn query_record(path: &CString) -> io::Result<[u8; DIR_STRIDE]> {
     let mut record = [0; DIR_STRIDE];
     let (code, _) = unsafe { request(5, 0, record.as_mut_ptr(), 0, path) };
-    if code == 0 { Ok(FileAttr::parse(&record)) } else { Err(fs_error(code)) }
+    if code == 0 { Ok(record) } else { Err(fs_error(code)) }
 }
 
 pub fn lstat(_p: &Path) -> io::Result<FileAttr> {

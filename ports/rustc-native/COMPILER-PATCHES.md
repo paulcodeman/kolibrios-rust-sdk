@@ -54,6 +54,12 @@ that probe with the matching cross kit, put it next to the native compiler
 and its sysroot on `/hd0/1`, copy `cargo-process.ARG` as `CARGO.ARG`, and
 run the probe. This does not run Cargo itself.
 
+The platform interprets both filesystem calendar timestamps and the
+machine RTC as UTC, matching the companion KolibriOS Go SDK. The stock
+clock interface has one-second resolution and supplies only two year
+digits; the Rust wall clock uses the 2000–2099 range for those digits.
+File timestamps use full years where the filesystem provides them.
+
 ## Patch retirement gates
 
 | Current adaptation | Preferred replacement | Don't remove the exception until |

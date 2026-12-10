@@ -19,7 +19,9 @@ guest_name, expect = {
     "app-ui": ("HELLO.KEX", "KOLIBRI APP UI: PASS"),
     "command-output": ("HELLO.KEX", "KOLIBRI COMMAND OUTPUT: PASS"),
     "process-capture": ("HELLO.KEX", "KOLIBRI PROCESS CAPTURE: PASS"),
+    "file-times": ("HELLO.KEX", "KOLIBRI FILE TIMES: PASS"),
     "process-status": ("HELLO.KEX", "KOLIBRI PROCESS STATUS: PASS"),
+    "wall-clock": ("HELLO.KEX", "KOLIBRI WALL CLOCK: PASS"),
 }[case]
 with tempfile.TemporaryDirectory() as tmp:
     d = Path(tmp)
@@ -43,8 +45,12 @@ with tempfile.TemporaryDirectory() as tmp:
     vol = f"{disk}@@1048576"
     sp.run([t/"mformat", "-i", vol, "-F", "-T", str(sectors), "::"], check=True)
     sp.run([t/"mcopy", "-i", vol, app, f"::{guest_name}"], check=True)
+    if case == "file-times":
+        sp.run([t/"mmd", "-i", vol, "::TIMEDIR"], check=True)
     env = dict(os.environ, LD_LIBRARY_PATH=str(fixture/"qemu/usr/lib/x86_64-linux-gnu"))
     extra = ["-usb", "-device", "usb-tablet"] if case == "app-ui" else []
+    if case == "wall-clock":
+        extra += ["-rtc", "base=2025-03-14T21:34:12,clock=vm"]
     vm = sp.Popen([t/"qemu-system-i386", "-machine","pc,accel=tcg","-m","256",
                    "-bios",fixture/"qemu/usr/share/seabios/bios-256k.bin","-L",fixture/"bios",
                    "-nic","none","-vga","std","-display","none","-boot","d",

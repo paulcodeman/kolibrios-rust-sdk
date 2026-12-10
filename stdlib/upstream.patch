@@ -160,13 +160,14 @@
                  // FIXME: Right now there is no concept of "thread exit" on
 --- a/library/std/src/sys/time/mod.rs
 +++ b/library/std/src/sys/time/mod.rs
-@@ -17,6 +17,15 @@
+@@ -17,6 +17,16 @@
      any(target_os = "hermit", target_os = "teeos", target_family = "unix", target_os = "wasi") => {
          mod unix;
          use unix as imp;
 +    }
 +    target_os = "kolibrios" => {
 +        mod kolibrios;
++        pub(crate) mod kolibrios_calendar;
 +        #[expect(unused)]
 +        mod unsupported;
 +        mod imp {
@@ -352,3 +353,13 @@
  impl ExitStatusError {
      pub fn code(self) -> Option<NonZero<i32>> {
          self.0
+--- a/library/std/src/sys/time/unsupported.rs
++++ b/library/std/src/sys/time/unsupported.rs
+@@ -34,2 +34,7 @@
+     pub fn now() -> SystemTime {
++        #[cfg(target_os = "kolibrios")]
++        {
++            return SystemTime(super::kolibrios::wall_time_duration());
++        }
++        #[cfg(not(target_os = "kolibrios"))]
+         panic!("time not implemented on this platform")

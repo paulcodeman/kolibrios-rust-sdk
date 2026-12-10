@@ -36,6 +36,16 @@ Environment variables (including `IGNORE_CASE`), working-directory semantics,
 subprocesses, sockets, threads and observable exit statuses are not covered by
 this stage. Programs with OS-specific dependencies may still need porting.
 
+The current shared sysroot reads creation, modification and access timestamps
+through standard Rust metadata methods. KolibriOS exposes date and time
+without a timezone; the SDK interprets those fields as UTC. A missing date
+returns an error. On stock FAT, `File::set_times` and `std::fs::set_times`
+support modification and access times on regular files and ordinary
+subdirectories, between 1980 and
+2107 inclusive. FAT stores modification time in two-second steps and access
+time as a date. Setting times leaves the creation time and file contents alone;
+mount roots and symlink-specific timestamp updates are not supported.
+
 The Linux and Windows cross kits and the native KolibriOS kit build their
 sysroot with [stage-sysroot.sh](kit/stage-sysroot.sh) from the current revision.
 Both cross jobs use the same staged artifact. They do not download a sysroot
