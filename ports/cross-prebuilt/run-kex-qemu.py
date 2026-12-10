@@ -12,6 +12,7 @@ fixture, start, app, out = map(Path, sys.argv[1:])
 t = fixture / "qemu/usr/bin"
 guest_name, expect = {
     "hello": ("HELLO.KEX", "CROSS KOLIBRI STD: PASS"),
+    "root-build": ("HELLO.KEX", "KOLIBRI ROOT BUILD: PASS"),
     "scratch-dir": ("HELLO.KEX", "KOLIBRI STD SCRATCH: PASS"),
     "current-exe": ("Run with spaces.KEX", "KOLIBRI CURRENT EXE: PASS"),
 }[os.environ.get("KOS_KEX_CASE", "hello")]

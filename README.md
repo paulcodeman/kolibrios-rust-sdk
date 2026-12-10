@@ -28,6 +28,35 @@ Use a new output filename on a local filesystem that supports hard links.
 Copy `HELLO.KEX` to KolibriOS, open its debug board (`/sys/develop/board`),
 and run the program. It prints `CROSS KOLIBRI STD: PASS`.
 
+## One build command from this checkout
+
+Use `build.sh` on Linux or `build.bat` on Windows. The first argument is
+a Cargo project directory, `Cargo.toml`, or a single `.rs` file. The second
+argument is the **output platform**: `kolibrios`, `linux` or `windows`.
+
+```sh
+./build.sh ./my-app kolibrios --kit "$HOME/SDK kit"
+./build.sh ./my-app linux
+```
+
+```powershell
+.\build.bat .\my-app kolibrios --kit "C:\SDK kit"
+.\build.bat .\my-app windows
+```
+
+KolibriOS builds use the extracted kit for the desktop you're on (or the path
+in `KOLIBRI_RUST_KIT`). For a Cargo project targeting KolibriOS, also install
+the matching desktop Cargo/Rust toolchain:
+`rustup toolchain install nightly-2026-11-12 --profile minimal`.
+Native desktop builds use your installed Rust and linker. Building Linux from
+Windows or Windows from Linux additionally requires the corresponding Rust
+target and cross linker; the scripts do not install them.
+
+Outputs default to `dist/`; use `-o FILE` to choose another path or `--bin NAME`
+to select a binary in a project with several. Cargo projects need a
+`Cargo.lock`. The output is never overwritten. KolibriOS gets a `.kex`,
+Windows a `.exe`, and Linux an executable without an extension.
+
 ## Examples
 
 - [Hello world](examples/hello.rs): a single file with `fn main()` and `println!`.
@@ -57,8 +86,8 @@ Fixes to the standard library, startup or linker layout are picked up when
 building new kits; they do not change archives already published. The alpha supports regular `fn main()`, formatted output,
 launcher arguments and file reads. It is not a full port of `std`:
 threads, networking and subprocesses are not covered by this release.
-The prebuilt cross wrapper compiles single binaries; the separate Linux
-Cargo helper supports Cargo projects. Cargo does not yet run natively.
+The root build scripts support Cargo projects from Linux and Windows.
+Cargo does not yet run natively inside KolibriOS.
 
 ## Port an existing Rust program
 

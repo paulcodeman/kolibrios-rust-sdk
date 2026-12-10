@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib]
+    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
@@ -12,6 +12,10 @@ on:
       - 'ports/rustc-native/release/make-qemu-fixture.py'
       - 'ports/cross-std/**'
       - 'stdlib/**'
+      - 'build.sh'
+      - 'build.bat'
+      - 'tools/build-app.py'
+      - 'test/root-build/**'
       - 'rust-toolchain.toml'
 concurrency:
   group: kolibrios-cross-${{ github.ref }}
@@ -105,6 +109,37 @@ jobs:
           test ! -e result/BAD.KEX
           if python unpacked/compile-kex.py unpacked/hello.rs -o "result/HELLO-$PLATFORM.KEX"; then exit 1; fi
           (cd result && sha256sum kolibrios-rust-cross-* > SHA256SUMS)
+      - name: Test build.sh on Linux
+        if: env.PLATFORM == 'linux'
+        run: |
+          set -euo pipefail
+          rustup toolchain install nightly-2026-11-12 --profile minimal
+          mv unpacked "SDK kit"
+          cp -R test/root-build "app sources"
+          ./build.sh "app sources" linux -o "result/host cli"
+          "result/host cli" | grep -Fx "KOLIBRI ROOT BUILD: PASS"
+          ./build.sh "app sources" kolibrios --kit "SDK kit" -o result/CLI-linux.KEX
+          if ./build.sh "app sources" kolibrios --kit "SDK kit" -o result/CLI-linux.KEX; then exit 1; fi
+          printf '%s\n' 'fn main() { let _: u32 = "not u32"; }' > "bad source.rs"
+          if ./build.sh "bad source.rs" kolibrios --kit "SDK kit" -o result/CLI-BAD.KEX; then exit 1; fi
+          test ! -e result/CLI-BAD.KEX
+      - name: Test build.bat in Windows cmd
+        if: env.PLATFORM == 'windows'
+        shell: cmd
+        run: |
+          rustup toolchain install nightly-2026-11-12 --profile minimal || exit /b 1
+          move unpacked "SDK kit" || exit /b 1
+          xcopy test\root-build "app sources\" /E /I /Q /Y || exit /b 1
+          call build.bat "app sources" windows -o "result\host cli.exe" || exit /b 1
+          "result\host cli.exe" | findstr /X /C:"KOLIBRI ROOT BUILD: PASS" || exit /b 1
+          call build.bat "app sources" kolibrios --kit "SDK kit" -o result\CLI-windows.KEX || exit /b 1
+          call build.bat "app sources" kolibrios --kit "SDK kit" -o result\CLI-windows.KEX
+          if not errorlevel 1 exit /b 1
+          echo fn main() { let _: u32 = "not u32"; }>"bad source.rs"
+          call build.bat "bad source.rs" kolibrios --kit "SDK kit" -o result\CLI-BAD.KEX
+          if not errorlevel 1 exit /b 1
+          if exist result\CLI-BAD.KEX exit /b 1
+          exit /b 0
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: cross-${{ matrix.platform }}
@@ -133,6 +168,8 @@ jobs:
               "downloads/cross-$platform/EXEPATH-$platform.KEX" stock.iso "proof-exe-$platform"
             KOS_KEX_CASE=scratch-dir bash ports/cross-prebuilt/verify-kex.sh \
               "downloads/cross-$platform/SCRATCH-$platform.KEX" stock.iso "proof-scratch-$platform"
+            KOS_KEX_CASE=root-build bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/CLI-$platform.KEX" stock.iso "proof-cli-$platform"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
