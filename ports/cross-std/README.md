@@ -32,3 +32,8 @@ Environment variables (including `IGNORE_CASE`), working-directory semantics,
 subprocesses, sockets, threads and observable exit statuses are not covered by
 this stage. Programs with OS-specific dependencies may still need porting.
 No changes to the existing `no_std` SDK.
+
+The same kit directory is the source of the application target JSON,
+startup code and linker layout used when staging the native sysroot.
+The Linux and Windows [prebuilt host kits](../cross-prebuilt/) reuse that
+exact target bundle; they do not have a second version of KolibriOS std.

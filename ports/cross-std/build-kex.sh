@@ -46,11 +46,11 @@ export CARGO_TARGET_DIR="$work/target" __CARGO_TESTS_ONLY_SRC_ROOT="$work/librar
 
 cd -- "$(dirname -- "$manifest")"
 "$toolchain_bin/cargo" rustc --manifest-path "$manifest" --bin "$bin" --locked --release \
-    --target "$root/kit/i686-kolibrios-std.json" -Zjson-target-spec \
+    --target "$root/kit/i686-unknown-kolibrios.json" -Zjson-target-spec \
     -Zbuild-std=std,panic_abort -Zbuild-std-features=compiler-builtins-mem -- \
     -C "link-arg=-T$root/kit/application.ld" -C "link-arg=$work/entry.o"
 temporary=$(mktemp --tmpdir="$(dirname -- "$output")" .kex.XXXXXXXX)
-"$objcopy" -O binary --strip-all "$work/target/i686-kolibrios-std/release/$bin" "$temporary"
+"$objcopy" -O binary --strip-all "$work/target/i686-unknown-kolibrios/release/$bin" "$temporary"
 python3 - "$temporary" <<'PY'
 import os, struct, sys
 with open(sys.argv[1], 'rb') as image:

@@ -1,0 +1,24 @@
+# Rust cross-compiler for KolibriOS
+
+These kits run on x64 Linux or x64 Windows and produce 32-bit KolibriOS
+applications. Each contains the official pinned rustc and rust-lld binaries,
+the custom target and its matching experimental std, startup object, and
+linker script. No separate Rust installation or C compiler is used by
+the compile wrapper.
+
+With Python 3.11 or newer, from the extracted kit:
+
+~~~text
+python3 compile-kex.py hello.rs -o HELLO.KEX
+~~~
+
+On Windows use py -3 compile-kex.py hello.rs -o HELLO.KEX. Choose a new
+output filename on a local filesystem that supports hard links. Copy
+HELLO.KEX to KolibriOS and launch it with the debug board open; the
+program prints CROSS KOLIBRI STD: PASS.
+
+The included compiler is Rust nightly 2026-11-12, commit
+3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1; its target libraries must stay
+in sync. The wrapper compiles single binaries with standard fn main().
+It does not provide complete std, native Cargo or all crates and OS APIs.
+The original no_std SDK examples use kol_main and remain separate.

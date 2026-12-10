@@ -31,14 +31,7 @@ cross="$root/../../cross-std"
 cp -a -- "$library" "$work/library"
 (cd "$work"; git apply --whitespace=nowarn --include='library/*' "$root/../mvp/rust-native-mvp-source.patch")
 cp -a -- "$cross/overlay/library/." "$work/library/"
-python3 - "$cross/kit/i686-kolibrios-std.json" "$work/i686-unknown-kolibrios.json" <<'PY'
-import json,sys
-from pathlib import Path
-src,dst=map(Path,sys.argv[1:])
-target=json.loads(src.read_text())
-target['has-rpath']=False
-dst.write_text(json.dumps(target,indent=2)+'\n')
-PY
+cp -- "$cross/kit/i686-unknown-kolibrios.json" "$work/"
 as --32 "$cross/kit/entry.s" -o "$work/ENTRY.O"
 mkdir "$work/src"
 cat > "$work/Cargo.toml" <<'TOML'

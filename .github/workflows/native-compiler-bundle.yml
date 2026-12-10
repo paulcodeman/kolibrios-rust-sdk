@@ -1,0 +1,69 @@
+name: KolibriOS native compiler bundle
+on:
+  push:
+    tags: ['v*-alpha.*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Archive version, e.g. v0.1.0-alpha.2
+        required: true
+        type: string
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: debian:13.7-slim
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+    steps:
+      - name: Install build and test dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends             ca-certificates curl git build-essential gcc-14 g++-14 gcc-multilib g++-multilib             binutils patch python3 python3-pip python-is-python3 fasm xz-utils unzip             mtools qemu-system-x86 seabios imagemagick tesseract-ocr tesseract-ocr-eng
+          for cc in gcc g++ /usr/bin/gcc /usr/bin/g++; do
+            test "$("$cc" -dumpversion | cut -d. -f1)" = 14
+          done
+          printf '#include <string>\nstd::string value;\n' | /usr/bin/g++ -m32 -x c++ -fsyntax-only -
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bootstrap pinned Rust and LLVM
+        run: |
+          tool=https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
+          curl -fLsS --retry 2 "$tool" -o rustup-init
+          curl -fLsS --retry 2 "$tool.sha256" -o rustup-init.sha256
+          sha256sum --strict -c rustup-init.sha256
+          chmod +x rustup-init
+          ./rustup-init -y --profile minimal --default-toolchain none
+          source "$HOME/.cargo/env"
+          rustup toolchain install nightly-2026-11-12 --profile minimal --component rust-src --component llvm-tools-preview
+          JOBS=4 bash ports/rustc-native/mvp/rebuild-native.sh "$PWD/native-build"
+      - name: Stage and package the native kit
+        run: |
+          source "$HOME/.cargo/env"
+          bash ports/rustc-native/direct-link/prepare.sh native-build/kolibri-mvp native-runtime
+          bash ports/rustc-native/direct-link/minigrep/prepare.sh native-runtime minigrep-runtime
+          bash ports/rustc-native/release/collect-notices.sh native-build/upstream-rust notices
+          mkdir result
+          python3 ports/rustc-native/release/package.py minigrep-runtime/product notices             "$RELEASE_VERSION" "$GITHUB_SHA" result/kolibrios-rust-native-i686.zip
+          (cd result && sha256sum kolibrios-rust-native-i686.zip > SHA256SUMS)
+      - name: Verify the exact ZIP in stock KolibriOS
+        run: |
+          curl -fLsS --retry 3 --max-time 180 https://builds.kolibrios.org/en_US/data/data/kolibri.iso -o stock.iso
+          bash ports/rustc-native/release/verify-archive.sh result/kolibrios-rust-native-i686.zip stock.iso qemu-proof
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kolibrios-rust-native-i686
+          path: result
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-qemu-proof
+          path: qemu-proof/
+          if-no-files-found: ignore

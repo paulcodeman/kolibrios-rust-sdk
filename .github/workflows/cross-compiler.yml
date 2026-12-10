@@ -1,0 +1,94 @@
+name: KolibriOS cross-compiler bundles
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, ci/native-cross-preview]
+    tags: ['v*-alpha.*']
+    paths:
+      - '.github/workflows/cross-compiler.yml'
+      - 'ports/cross-prebuilt/**'
+      - 'ports/rustc-native/release/make-qemu-fixture.py'
+      - 'ports/cross-std/kit/**'
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux
+            host: x86_64-unknown-linux-gnu
+          - runner: windows-2022
+            platform: windows
+            host: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      HOST: ${{ matrix.host }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - name: Fetch pinned host compiler and verified target sysroot
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 3 --max-time 180 "https://static.rust-lang.org/dist/2026-11-12/rustc-nightly-$HOST.tar.xz" -o rustc.tar.xz
+          curl -fLsS --retry 3 --max-time 180 https://github.com/paulcodeman/kolibrios-rust-sdk/releases/download/v0.1.0-alpha.1/kolibrios-rust-native-i686.zip -o target.zip
+          python ports/cross-prebuilt/stage-host.py "$HOST" rustc.tar.xz target.zip kit
+      - name: Verify the extracted release kit on its own host
+        run: |
+          set -euo pipefail
+          mkdir result
+          if [[ "$PLATFORM" == linux ]]; then
+            tar -C kit -cJf "result/kolibrios-rust-cross-linux-x86_64.tar.xz" .
+            mkdir unpacked
+            tar -C unpacked -xf result/kolibrios-rust-cross-linux-x86_64.tar.xz
+          else
+            python -m zipfile -c result/kolibrios-rust-cross-windows-x86_64.zip kit/*
+            python -m zipfile -e result/kolibrios-rust-cross-windows-x86_64.zip unpacked
+          fi
+          python unpacked/compile-kex.py unpacked/hello.rs -o "result/HELLO-$PLATFORM.KEX"
+          printf '%s\n' 'fn main() { let _: u32 = "not u32"; }' > bad.rs
+          if python unpacked/compile-kex.py bad.rs -o result/BAD.KEX; then exit 1; fi
+          test ! -e result/BAD.KEX
+          if python unpacked/compile-kex.py unpacked/hello.rs -o "result/HELLO-$PLATFORM.KEX"; then exit 1; fi
+          (cd result && sha256sum kolibrios-rust-cross-* > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cross-${{ matrix.platform }}
+          path: result
+
+  guest:
+    runs-on: ubuntu-24.04
+    needs: package
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: cross-*
+          path: downloads
+      - name: Run both host-produced executables on pinned stock KolibriOS
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fasm mtools qemu-system-x86 seabios imagemagick tesseract-ocr tesseract-ocr-eng
+          curl -fLsS --retry 3 --max-time 180 https://builds.kolibrios.org/en_US/data/data/kolibri.iso -o stock.iso
+          for platform in linux windows; do
+            bash ports/cross-prebuilt/verify-kex.sh "downloads/cross-$platform/HELLO-$platform.KEX" stock.iso "proof-$platform"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kolibrios-guest-proof
+          path: proof-*/

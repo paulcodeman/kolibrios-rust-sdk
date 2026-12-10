@@ -5,6 +5,15 @@ Experimental Rust library and examples for KolibriOS. The Cargo package is named
 target support are under development, and a successful build does not establish
 that every syscall or application works correctly.
 
+## Choose a build path
+
+- **Linux or Windows host → KolibriOS:** the [cross-compiler kits](ports/cross-prebuilt/)
+  compile a regular Rust source with `fn main()` against the shared experimental `std`.
+- **Compiler running inside KolibriOS:** download the [native alpha release](https://github.com/paulcodeman/kolibrios-rust-sdk/releases/tag/v0.1.0-alpha.1).
+- **Small freestanding applications:** the original examples below use `no_std`
+  and the SDK entry point `kol_main`. That entry point is not needed by either
+  of the standard-library build paths above.
+
 ## Structure
 
 - [src/](src/) — bindings, allocation, modules and syscall assembly.
