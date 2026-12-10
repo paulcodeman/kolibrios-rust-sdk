@@ -9,6 +9,10 @@ on:
       - 'ports/cross-prebuilt/**'
       - 'ports/rustc-native/release/make-qemu-fixture.py'
       - 'ports/cross-std/kit/**'
+concurrency:
+  group: kolibrios-cross-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
