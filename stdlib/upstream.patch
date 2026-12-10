@@ -103,9 +103,9 @@
 +        #[expect(dead_code)]
 +        mod unsupported;
 +        mod imp {
-+            pub use super::kolibrios::{SplitPaths, SplitPathsRef, chdir, current_exe, getcwd, split_paths, split_paths_ref, temp_dir};
++            pub use super::kolibrios::{JoinPathsError, SplitPaths, SplitPathsRef, chdir, current_exe, getcwd, join_paths, split_paths, split_paths_ref, temp_dir};
 +            pub use super::unsupported::{
-+                JoinPathsError, home_dir, join_paths,
++                home_dir,
              };
          }
      }

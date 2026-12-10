@@ -1,6 +1,8 @@
 use std::{env,fs,process::{Command,Stdio}};
 use std::io;
 use std::path::Path;
+
+const PATH_SEGMENTS: [&str; 4] = ["/sys/lib", "/tmp0/1/Русский путь", "", "/hd0/1/Tool Bin"];
 fn main() {
     match env::args().nth(1).as_deref() {
         Some("child") => {
@@ -11,6 +13,8 @@ fn main() {
             assert!(env::var_os("REMOVE").is_none());
             assert_eq!(env::var("VALUE").unwrap(),"x".repeat(900));
             assert_eq!(env::var("EMPTY").unwrap(),"");
+            let path = env::var_os("PATH").unwrap();
+            assert!(env::split_paths(&path).eq(PATH_SEGMENTS.map(std::path::PathBuf::from)));
             println!("captured");
             eprintln!("diagnostics");
             std::process::exit(19);
@@ -39,10 +43,16 @@ fn main() {
         env::set_var("CHANGE","old value");
         env::set_var("REMOVE","remove me");
     }
+    let path = env::join_paths(PATH_SEGMENTS).unwrap();
+    assert_eq!(path, "/sys/lib:/tmp0/1/Русский путь::/hd0/1/Tool Bin");
+    assert_eq!(env::join_paths(std::iter::empty::<&str>()).unwrap(), "");
+    assert_eq!(env::join_paths(["", ""]).unwrap(), ":");
+    assert!(env::join_paths(["/sys/lib", "/tmp0/1/segment:separator"]).is_err());
+    let parent_path = env::var_os("PATH");
     let mut cmd=Command::new(&own);
     cmd.arg("child").current_dir("child dir")
         .env("CHANGE","новое значение").env_remove("REMOVE")
-        .env("VALUE","x".repeat(900)).env("EMPTY","");
+        .env("VALUE","x".repeat(900)).env("EMPTY","").env("PATH", &path);
     let out=cmd.output().unwrap();
     assert_eq!(out.status.code(),Some(19));
     assert_eq!(out.stdout,b"captured\n"); assert_eq!(out.stderr,b"diagnostics\n");
@@ -62,6 +72,7 @@ fn main() {
     assert_eq!(env::var("CHANGE").unwrap(),"old value");
     assert_eq!(env::var("REMOVE").unwrap(),"remove me");
     assert!(env::var_os("VALUE").is_none());
+    assert_eq!(env::var_os("PATH"), parent_path);
     assert_eq!(env::current_dir().unwrap(),Path::new("/tmp0/1"));
     env::set_current_dir(old).unwrap();
     println!("KOLIBRI COMMAND CONTEXT: PASS");
