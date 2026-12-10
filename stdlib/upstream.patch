@@ -223,3 +223,132 @@
  #[cfg(target_os = "l4re")]
  pub mod l4re;
  #[cfg(target_os = "macos")]
+--- a/library/std/src/sys/process/unsupported.rs
++++ b/library/std/src/sys/process/unsupported.rs
+@@ -7,6 +7,10 @@
+ use crate::sys::fs::File;
+ use crate::sys::unsupported;
+ use crate::{fmt, io};
++
++#[cfg(target_os = "kolibrios")]
++#[path = "kolibrios_output.rs"]
++mod kolibrios_output;
+
+ ////////////////////////////////////////////////////////////////////////////////
+ // Command
+@@ -106,8 +110,16 @@
+     }
+ }
+
+-pub fn output(_cmd: &mut Command) -> io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+-    unsupported()
++pub fn output(cmd: &mut Command) -> io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
++    #[cfg(target_os = "kolibrios")]
++    {
++        kolibrios_output::output(cmd)
++    }
++    #[cfg(not(target_os = "kolibrios"))]
++    {
++        let _ = cmd;
++        unsupported()
++    }
+ }
+
+ impl From<ChildPipe> for Stdio {
+@@ -199,54 +211,90 @@
+ }
+
+ #[derive(PartialEq, Eq, Clone, Copy, Debug, Default)]
+-pub struct ExitStatus();
++pub struct ExitStatus(#[cfg(target_os = "kolibrios")] i32);
+
+ impl ExitStatus {
+     pub fn exit_ok(&self) -> Result<(), ExitStatusError> {
++        #[cfg(target_os = "kolibrios")]
++        if let Some(code) = NonZero::new(self.0) {
++            return Err(ExitStatusError(code));
++        }
+         Ok(())
+     }
+
+     pub fn code(&self) -> Option<i32> {
+-        Some(0)
++        #[cfg(target_os = "kolibrios")]
++        { Some(self.0) }
++        #[cfg(not(target_os = "kolibrios"))]
++        { Some(0) }
+     }
+ }
+
+ impl fmt::Display for ExitStatus {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+-        write!(f, "<dummy exit status>")
+-    }
+-}
+-
++        #[cfg(target_os = "kolibrios")]
++        { write!(f, "exit status: {}", self.0) }
++        #[cfg(not(target_os = "kolibrios"))]
++        { write!(f, "<dummy exit status>") }
++    }
++}
++
++#[cfg(target_os = "kolibrios")]
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct ExitStatusError(NonZero<i32>);
++
++#[cfg(target_os = "kolibrios")]
++impl From<ExitStatusError> for ExitStatus {
++    fn from(error: ExitStatusError) -> ExitStatus {
++        ExitStatus(error.0.get())
++    }
++}
++
++#[cfg(target_os = "kolibrios")]
++impl ExitStatusError {
++    pub fn code(self) -> Option<NonZero<i32>> {
++        Some(self.0)
++    }
++}
++
++#[cfg(not(target_os = "kolibrios"))]
+ pub struct ExitStatusError(!);
+
++#[cfg(not(target_os = "kolibrios"))]
+ impl Clone for ExitStatusError {
+     fn clone(&self) -> ExitStatusError {
+         self.0
+     }
+ }
+
++#[cfg(not(target_os = "kolibrios"))]
+ impl Copy for ExitStatusError {}
+
++#[cfg(not(target_os = "kolibrios"))]
+ impl PartialEq for ExitStatusError {
+     fn eq(&self, _other: &ExitStatusError) -> bool {
+         self.0
+     }
+ }
+
++#[cfg(not(target_os = "kolibrios"))]
+ impl Eq for ExitStatusError {}
+
++#[cfg(not(target_os = "kolibrios"))]
+ impl fmt::Debug for ExitStatusError {
+     fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         self.0
+     }
+ }
+
++#[cfg(not(target_os = "kolibrios"))]
+ impl Into<ExitStatus> for ExitStatusError {
+     fn into(self) -> ExitStatus {
+         self.0
+     }
+ }
+
++#[cfg(not(target_os = "kolibrios"))]
+ impl ExitStatusError {
+     pub fn code(self) -> Option<NonZero<i32>> {
+         self.0

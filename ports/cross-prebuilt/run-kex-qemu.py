@@ -17,6 +17,7 @@ guest_name, expect = {
     "scratch-dir": ("HELLO.KEX", "KOLIBRI STD SCRATCH: PASS"),
     "current-exe": ("Run with spaces.KEX", "KOLIBRI CURRENT EXE: PASS"),
     "app-ui": ("HELLO.KEX", "KOLIBRI APP UI: PASS"),
+    "command-output": ("HELLO.KEX", "KOLIBRI COMMAND OUTPUT: PASS"),
     "process-capture": ("HELLO.KEX", "KOLIBRI PROCESS CAPTURE: PASS"),
     "process-status": ("HELLO.KEX", "KOLIBRI PROCESS STATUS: PASS"),
 }[case]

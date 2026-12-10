@@ -41,9 +41,11 @@ matching sysroot, then verify the resulting KEX using
 reports and preservation of an existing output.
 
 The opt-in capture variant keeps stdout and stderr separate and uses EOF
-for stdin. It is not `std::process::Command`: only cooperating Rust KEX
-binaries are supported, and there is no stdin input, environment override
-or working-directory override. Output is bounded; missing terminal
+for stdin. `std::process::Command::output` uses that capture path for
+cooperating SDK Rust KEX binaries specified by an absolute UTF-8 path.
+Arguments use the loader's short parameter buffer; longer rustc invocations
+can put options in a response file. Explicit environment, working directory,
+arbitrary Stdio redirection, `spawn` and `status` are not yet supported. Output is bounded; missing terminal
 reports and incomplete streams fail closed. The cross-compiler CI exercises
 binary data larger than the IPC mailbox. The native
 `direct-link/cargo-process-probe.rs` fixture supports checking `rustc -vV`,
