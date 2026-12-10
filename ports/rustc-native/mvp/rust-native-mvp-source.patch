@@ -14,10 +14,13 @@
  
 --- a/compiler/rustc/src/main.rs
 +++ b/compiler/rustc/src/main.rs
-@@ -33,6 +33,98 @@
+@@ -33,6 +33,15 @@
  // for an example of how to do so.
  rustc_driver::override_c_allocator_in_binary!();
  
++#[cfg(target_os = "kolibrios")]
++mod kolibrios;
++
 +#[cfg(not(target_os = "kolibrios"))]
  fn main() -> ExitCode {
      rustc_driver::main()
@@ -25,93 +28,7 @@
 +
 +#[cfg(target_os = "kolibrios")]
 +fn main() -> ExitCode {
-+    std::panic::set_hook(Box::new(|err| eprintln!("RUSTC PANIC: {err}")));
-+    println!("UPSTREAM DRIVER: START");
-+    let mut callbacks = rustc_driver::TimePassesCallbacks::default();
-+    let mut args = vec!["rustc".into()];
-+    unsafe extern "C" { static __kos_params: [u8; 256]; }
-+    // KEX loader writes the bounded parameter buffer before startup.
-+    let params = unsafe { &__kos_params };
-+    let Some(end) = params.iter().position(|&b| b == 0) else {
-+        eprintln!("rustc: invalid unterminated launch parameters");
-+        return ExitCode::FAILURE;
-+    };
-+    let Ok(input) = std::str::from_utf8(&params[..end]) else {
-+        eprintln!("rustc: launch parameters must be UTF-8");
-+        return ExitCode::FAILURE;
-+    };
-+    let mut quote = None;
-+    let mut value = String::new();
-+    let mut started = false;
-+    for ch in input.chars() {
-+        match (quote, ch) {
-+            (Some(q), c) if q == c => quote = None,
-+            (Some(_), c) => value.push(c),
-+            (None, c @ ('"' | '\'')) => { quote = Some(c); started = true; }
-+            (None, c) if c.is_ascii_whitespace() => {
-+                if started { args.push(std::mem::take(&mut value)); started = false; }
-+            }
-+            (None, c) => { value.push(c); started = true; }
-+        }
-+    }
-+    if quote.is_some() {
-+        eprintln!("rustc: unterminated quoted argument");
-+        return ExitCode::FAILURE;
-+    }
-+    if started { args.push(value); }
-+    if args.len() == 1 { args.push("--version".into()); }
-+    println!("RUSTC ARGS: {args:?}");
-+    if let Some(target) = args.windows(2).find(|arg| arg[0] == "--target") {
-+        use std::io::Read;
-+        if let Ok(mut f) = std::fs::File::open(&target[1]) {
-+            let mut first = [0; 1024];
-+            let stat = f.metadata().map(|m| m.len());
-+            let read = f.read(&mut first);
-+            println!("TARGET: size {stat:?}, first read {read:?}");
-+            if let Ok(n) = read {
-+                let show = [0, 1, n.saturating_sub(2), n.saturating_sub(1)];
-+                println!("TARGET: edge bytes {:?}", show.map(|k| first[k]));
-+            }
-+            println!("TARGET: read_to_string {:?}", std::fs::read_to_string(&target[1]).map(|s| s.len()));
-+        }
-+    }
-+    rustc_driver::compiler_entrypoint(&args, &mut callbacks);
-+    println!("UPSTREAM DRIVER: RETURNED");
-+    ExitCode::SUCCESS
-+}
-+
-+#[cfg(target_os = "kolibrios")]
-+core::arch::global_asm!(
-+    ".global _start",
-+    "_start:",
-+    "cld",
-+    "and esp, -16",
-+    // LLVM C++ initializers can allocate before Rust's lang_start runs.
-+    "mov eax, 68",
-+    "mov ebx, 11",
-+    "int 0x40",
-+    "lea esi, [__kos_init_array_start]",
-+    "lea edi, [__kos_init_array_end]",
-+    "5:",
-+    "cmp esi, edi",
-+    "jae 6f",
-+    "call dword ptr [esi]",
-+    "add esi, 4",
-+    "jmp 5b",
-+    "6:",
-+    "sub esp, 8",
-+    "push 0",
-+    "push 0",
-+    "call main",
-+    "mov eax, -1",
-+    "int 0x40",
-+    "ud2",
-+);
-+
-+#[cfg(target_os = "kolibrios")]
-+#[unsafe(no_mangle)]
-+unsafe fn __getrandom_v03_custom(_dest: *mut u8, _len: usize) -> Result<(), getrandom::Error> {
-+    Err(getrandom::Error::UNSUPPORTED)
++    kolibrios::main()
 +}
 --- a/compiler/rustc_codegen_llvm/src/abi.rs
 +++ b/compiler/rustc_codegen_llvm/src/abi.rs

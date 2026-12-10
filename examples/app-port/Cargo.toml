@@ -6,3 +6,14 @@ publish = false
 
 [lib]
 path = "src/lib.rs"
+
+[features]
+# A bundled single-source rustc example uses the same files via #[path].
+default = ["cargo-abi"]
+cargo-abi = ["dep:kolibrios-abi"]
+
+[target.'cfg(target_os = "kolibrios")'.dependencies]
+kolibrios-abi = { path = "../../crates/kolibrios-abi", optional = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("kolibrios"))'] }

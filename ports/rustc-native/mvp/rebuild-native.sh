@@ -19,6 +19,10 @@ curl -fLsS --retry 2 --max-time 180 https://codeload.github.com/rust-lang/rust/t
 patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-mvp-source.patch"
 patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-archive.patch"
 patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-kosld.patch"
+# The host programs and native compiler share the KolibriOS std startup.
+cp -R "$P/../../cross-std/overlay/library/." "$D/upstream-rust/library/"
+cp "$D/driver-platform.rs" "$D/upstream-rust/compiler/rustc/src/kolibrios.rs"
+cp "$D/driver-entry.s" "$D/upstream-rust/compiler/rustc/src/driver-entry.s"
 # The GitHub archive omits this submodule. The rust-src component from
 # the already revision-checked nightly includes the matching sources.
 backtrace_src="$T/lib/rustlib/src/rust/library/backtrace"

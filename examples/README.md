@@ -16,7 +16,8 @@ they use native windows and the stock console. Application logic is shared.
 
 Follow the [quick start](../README.md#quick-start-linux-and-windows) to get the
 cross kit. From its extracted directory, build any of these sources from this
-repository. Keep `app-port/` beside the example files when copying them.
+repository. Keep the repository layout intact: `app-port/` uses the shared native ABI
+under `crates/kolibrios-abi/`.
 
 ```sh
 python3 compile-kex.py /path/to/kolibrios-rust-sdk/examples/hwa.rs -o HWA.KEX
@@ -41,12 +42,14 @@ On Windows use `-o hwa.exe` and run `.\hwa.exe` in PowerShell.
 Press **Enter** to trigger the default action; type **q** to quit. Pass a path
 to the file examples on desktop, where the system boot file is not present.
 
-For a new port, keep the application state and file handling in ordinary
-Rust. Put UI and console calls behind [app-port](app-port/), a small library
-with two backends. You can use it as a Cargo path dependency; the standalone
-examples include the same source directly because the prebuilt KEX wrapper
-takes a single entry file. There is no separate KolibriOS copy of the
-application logic.
+For a new port, use ordinary Rust and `std` for files, arguments, and
+memory. Only add an OS-specific adapter where you need it: for example,
+[app-port](app-port/) keeps GUI and console calls separate from app logic.
+Use app-port as a Cargo path dependency. The standalone examples include
+the same source directly because the prebuilt KEX wrapper takes a single
+entry file. The native backend and the older SDK share one
+[KolibriOS ABI](../crates/kolibrios-abi/) implementation; application code
+does not call it directly.
 
 For a multi-crate project, see the
 [unmodified Rust Book minigrep](../ports/rustc-native/direct-link/minigrep/),

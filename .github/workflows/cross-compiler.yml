@@ -8,6 +8,7 @@ on:
       - '.github/workflows/cross-compiler.yml'
       - 'ports/cross-prebuilt/**'
       - 'examples/**'
+      - 'crates/kolibrios-abi/**'
       - 'ports/rustc-native/release/make-qemu-fixture.py'
       - 'ports/cross-std/**'
       - 'ports/rustc-native/mvp/rust-native-mvp-source.patch'

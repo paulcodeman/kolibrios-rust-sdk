@@ -13,3 +13,6 @@ panic = "abort"
 
 [profile.dev]
 panic = "abort"
+
+[dependencies]
+kolibrios-abi = { path = "crates/kolibrios-abi" }

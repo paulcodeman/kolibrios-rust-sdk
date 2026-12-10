@@ -50,13 +50,16 @@ compiler requires a fresh output on the guest RAM disk, an explicit linker
 path and script, and a cooperative success report from that linker.
 An unrelated process exit is not treated as success. The linker handles
 a bounded subset of GNU LLD arguments for i386 and validates the KEX
-before the compiler moves it to the final name. Use one writer per
+before the compiler moves it to the final name. Native rustc gets its command
+line through the same KolibriOS startup and standard-library argument parser
+as ordinary applications. Use one writer per
 output path. This is not a native Cargo or general process API; Linux
 and Windows cross builds do not use this bridge.
 
 The staged QEMU regression runner takes the `product` directory,
 a stock test ISO fixture directory, its FAT32 MBR fixture, and a new
-result directory. The last argument is one of `good`, `type-error`,
+result directory. It uses a quoted response-file path containing spaces.
+The last argument is one of `good`, `type-error`,
 `link-error`, `stale`, or `no-status`. Keep the staged launchers alongside
 the runner and run each case in a separate guest. `KOS_TMPDIR` can point at
 a larger scratch directory.

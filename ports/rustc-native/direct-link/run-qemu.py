@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix='guest-rust-direct-', dir=os.environ.get
     ]
     argfile=d/"BUILD.ARG"
     argfile.write_text("\n".join(args)+"\n", encoding="ascii")
-    sp.run([t/'mcopy','-i',vol,argfile,"::BUILD.ARG"],check=True)
+    sp.run([t/'mcopy','-i',vol,argfile,"::BUILD JOB.ARG"],check=True)
     assert sp.run([t/'mtype','-i',vol,'::NEWAPP.KEX'],capture_output=True).returncode
     env=os.environ.copy(); env['LD_LIBRARY_PATH']=str(b/'qemu/usr/lib/x86_64-linux-gnu')
     vm=sp.Popen([t/'qemu-system-i386','-machine','pc,accel=tcg','-m','512','-bios',b/'qemu/usr/share/seabios/bios-256k.bin','-L',b/'bios','-nic','none','-vga','std','-display','none','-boot','d','-drive',f'file={boot},format=raw,media=cdrom,if=ide,index=2,readonly=on','-drive',f'file={disk},format=raw,if=ide,index=0,cache=directsync','-monitor','none','-qmp','stdio'],stdin=sp.PIPE,stdout=sp.PIPE,text=True,env=env)

@@ -1,6 +1,6 @@
 .text
-.global example_kos_call
-example_kos_call:
+.global __kolibrios_abi_call
+__kolibrios_abi_call:
     push ebx
     push esi
     push edi

@@ -105,7 +105,8 @@ make_stale: dd 2,0,0,8,sentinel,3,kex
 rustc: db '/hd0/1/RUSTC.KEX',0
 kex: db '/tmp0/1/NEWAPP.KEX',0
 artifact: db '/hd0/1/NEWAPP.KEX',0
-params: db '@/hd0/1/BUILD.ARG',0
+; Exercise one quoted response-file argument with spaces in the filename.
+params: db '"@/hd0/1/BUILD JOB.ARG"',0
 success: db 'DIRECT KEX EXPORT: PASS',10,0
 absent: db 'DIRECT KEX ABSENT: PASS',10,0
 stale_success: db 'DIRECT KEX STALE: PASS',10,0

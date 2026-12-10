@@ -59,11 +59,21 @@ threads, networking and subprocesses are not covered by this release.
 The prebuilt cross wrapper compiles single binaries; the separate Linux
 Cargo helper supports Cargo projects. Cargo does not yet run natively.
 
+## Port an existing Rust program
+
+Start with ordinary Rust and `std` for files, arguments, collections and
+memory. Keep KolibriOS-specific code behind an adapter. For example,
+[app-port](examples/app-port/) uses native windows and consoles on KolibriOS,
+and the terminal on Linux and Windows.
+
+Only use the [low-level KolibriOS ABI](crates/kolibrios-abi/) when your
+application needs system features the adapter does not cover. The existing
+`kos` library remains available to freestanding downstream projects and
+shares those native bindings; it is not required for new `std` applications.
+
 For contributors: [shared target and std sources](ports/cross-std/),
-[cross-kit packaging](ports/cross-prebuilt/),
-[native compiler packaging](ports/rustc-native/release/), and
-[low-level SDK bindings](src/). The existing `kos` library remains available
-to downstream projects; it is not required for the examples above.
+[cross-kit packaging](ports/cross-prebuilt/) and
+[native compiler packaging](ports/rustc-native/release/).
 
 ## Issues and licensing
 

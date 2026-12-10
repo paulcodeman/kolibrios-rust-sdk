@@ -76,6 +76,8 @@ with zipfile.ZipFile(a.target_zip) as z:
         parser.error("target bundle does not contain a unique std library and metadata")
 root = Path(__file__).resolve().parents[2]
 shutil.copytree(root / "examples", a.output / "examples", ignore=shutil.ignore_patterns("README.md", "target"))
+shutil.copytree(root / "crates" / "kolibrios-abi", a.output / "crates" / "kolibrios-abi",
+                ignore=shutil.ignore_patterns("target"))
 shutil.copyfile(a.output / "examples" / "hello.rs", a.output / "hello.rs")
 for name in ("compile-kex.py", "README.md"):
     shutil.copyfile(Path(__file__).with_name(name), a.output / name)

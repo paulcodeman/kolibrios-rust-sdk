@@ -1,49 +1,29 @@
-use crate::dll::DLL;
+use crate::allocation;
 use alloc::string::String;
-use core::{ffi::CStr, mem::transmute};
-
-type Init = extern "stdcall" fn(u32, u32, u32, u32, *const u8);
-type Gets = extern "stdcall" fn(*mut u8, u32) -> *mut u8;
-type Write = extern "stdcall" fn(*const u8, u32);
-type Exit = extern "stdcall" fn(u32);
+use core::ffi::CStr;
+use kolibrios_abi::ConsoleBindings;
 
 pub struct Console {
-    con_init: Init,
-    con_gets: Gets,
-    con_write_string: Write,
-    con_exit: Exit,
+    bindings: ConsoleBindings,
 }
 
 impl Console {
     pub fn import(path: Option<&CStr>) -> Result<Self, &'static str> {
-        let dll = DLL::load_dll(path.unwrap_or(c"/sys/lib/console.obj"))?;
-        // These entry points and ABIs are defined by console.obj.
-        unsafe {
-            Ok(Self {
-                con_init: transmute::<*const (), Init>(dll.get_func(c"con_init")?),
-                con_gets: transmute::<*const (), Gets>(dll.get_func(c"con_gets")?),
-                con_write_string: transmute::<*const (), Write>(dll.get_func(c"con_write_string")?),
-                con_exit: transmute::<*const (), Exit>(dll.get_func(c"con_exit")?),
-            })
-        }
+        allocation::init();
+        let bindings = unsafe {
+            ConsoleBindings::load(path.unwrap_or(c"/sys/lib/console.obj"))?
+        };
+        Ok(Self { bindings })
     }
 
     pub fn init(&self, width: u32, height: u32, buffer_width: u32, buffer_height: u32, title: &CStr) {
-        (self.con_init)(width, height, buffer_width, buffer_height, title.as_ptr().cast());
+        self.bindings.init(width, height, buffer_width, buffer_height, title);
     }
 
     /// Reads into caller-owned storage. The library produces NUL-terminated
     /// bytes in the system console encoding (typically CP866).
     pub fn read_line<'a>(&self, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
-        if buffer.len() < 2 {
-            return None;
-        }
-        buffer.fill(0);
-        if (self.con_gets)(buffer.as_mut_ptr(), buffer.len() as u32).is_null() {
-            return None;
-        }
-        let length = buffer.iter().position(|&b| b == 0)?;
-        Some(&buffer[..length])
+        self.bindings.read_line(buffer)
     }
 
     /// Convenience for ASCII or UTF-8 console input. Use `read_line` for raw bytes.
@@ -55,7 +35,7 @@ impl Console {
 
     /// Writes console-encoded bytes. ASCII is portable across system encodings.
     pub fn write_bytes(&self, bytes: &[u8]) {
-        (self.con_write_string)(bytes.as_ptr(), bytes.len() as u32);
+        self.bindings.write_bytes(bytes);
     }
 
     pub fn write_string(&self, text: &str) {
@@ -63,7 +43,7 @@ impl Console {
     }
 
     pub fn exit(self, close_window: bool) {
-        (self.con_exit)(u32::from(close_window));
+        self.bindings.exit(close_window);
     }
 
     pub fn write_char(&self, c: char) {
