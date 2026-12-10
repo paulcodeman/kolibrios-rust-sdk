@@ -5,6 +5,9 @@ KolibriOS. The example uses a small freestanding Rust function. It is not
 a general KolibriOS `std` or Cargo distribution, and is separate from the
 usual SDK workflow for building applications on another system.
 
+For a single-file test that uses the standard library, see the
+[native std smoke test](../std-smoke/).
+
 ## Bootstrap on Linux
 
 Use x86-64 Linux, GCC/G++ 14, GNU binutils, Rustup, Python 3 with pip, curl,
