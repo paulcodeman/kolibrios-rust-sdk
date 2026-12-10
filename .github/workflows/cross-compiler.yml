@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response]
+    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
@@ -104,6 +104,8 @@ jobs:
             -o "result/SCRATCH-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/cross-std/kit/app-ui-probe.rs \
             -o "result/APPUI-$PLATFORM.KEX"
+          python unpacked/compile-kex.py ports/rustc-native/direct-link/process-status.rs \
+            -o "result/PROCESS-$PLATFORM.KEX"
           for name in bf console dark fs_demo hwa tiny_wc; do
             python unpacked/compile-kex.py "unpacked/examples/$name.rs" -o "$name.KEX"
           done
@@ -175,6 +177,8 @@ jobs:
               "downloads/cross-$platform/CLI-$platform.KEX" stock.iso "proof-cli-$platform"
             KOS_KEX_CASE=app-ui bash ports/cross-prebuilt/verify-kex.sh \
               "downloads/cross-$platform/APPUI-$platform.KEX" stock.iso "proof-app-ui-$platform"
+            KOS_KEX_CASE=process-status bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/PROCESS-$platform.KEX" stock.iso "proof-process-$platform"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

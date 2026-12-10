@@ -77,35 +77,15 @@
  pub mod metadata;
 --- a/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
 +++ b/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,112 @@
 +//! Bridge for an explicit KOSLD.KEX, not a generic process status API.
-+use std::arch::global_asm;
-+use std::ffi::CString;
 +use std::fs;
 +use std::io::{self, ErrorKind};
++use std::os::kolibrios::process::run_status_kex;
 +use std::path::Path;
 +use std::process::{ExitStatus, Output};
-+use std::sync::Mutex;
 +
 +use super::command::Command;
-+
-+// Preserve the i386 C ABI's callee-saved EBX.
-+global_asm!(
-+    ".global __rustc_kos_link_call",
-+    "__rustc_kos_link_call:",
-+    "push ebx",
-+    "mov eax, [esp + 8]",
-+    "mov ebx, [esp + 12]",
-+    "mov ecx, [esp + 16]",
-+    "mov edx, [esp + 20]",
-+    "int 0x40",
-+    "pop ebx",
-+    "ret",
-+);
-+
-+unsafe extern "C" {
-+    fn __rustc_kos_link_call(a: u32, b: u32, c: u32, d: u32) -> u32;
-+}
 +
 +fn invalid(message: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
 +    io::Error::new(ErrorKind::InvalidInput, message)
@@ -127,84 +107,13 @@
 +    }
 +}
 +
-+// Statically allocated while the kernel knows its address. No unrelated code is
-+// permitted to reuse this compiler-specific IPC region during a link.
-+static IPC_GATE: Mutex<()> = Mutex::new(());
-+static mut IPC: [u32; 32] = [0; 32];
-+
 +fn run_child(linker: &Path, job: &Path) -> io::Result<()> {
-+    let _locked = IPC_GATE.lock().map_err(|_| io::Error::other("KOSLD IPC lock poisoned"))?;
-+    let executable = CString::new(path(linker)?)?;
-+    // Process-info has a packed u32 PID at byte offset 30.
-+    let mut info = [0u8; 1024];
-+    let ptr = std::ptr::addr_of_mut!(IPC).cast::<u32>();
-+    unsafe {
-+        if __rustc_kos_link_call(9, info.as_mut_ptr() as u32, u32::MAX, 0) == u32::MAX {
-+            return Err(io::Error::other("KOSLD could not query compiler PID"));
-+        }
-+        let parent = u32::from_le_bytes(info[30..34].try_into().unwrap());
-+        if parent == 0 {
-+            return Err(io::Error::other("KOSLD received zero compiler PID"));
-+        }
-+        let params = CString::new(format!("--status={parent:08X} @{}", path(job)?))?;
-+        if params.as_bytes().len() > 255 {
-+            return Err(invalid("KOSLD job parameter exceeds the loader limit"));
-+        }
-+        ptr.write_volatile(1);
-+        ptr.add(1).write_volatile(8);
-+        ptr.write_volatile(0);
-+        if __rustc_kos_link_call(60, 1, ptr as u32, 128) != 0 {
-+            return Err(io::Error::other("KOSLD could not register IPC inbox"));
-+        }
-+
-+        // Function 80/7, Unicode path encoding. The strings remain in scope
-+        // through the synchronous kernel call that copies both parameters.
-+        let launch = [7u32, 0, params.as_ptr() as u32, 0, 0, 3, executable.as_ptr() as u32];
-+        let child = __rustc_kos_link_call(80, launch.as_ptr() as u32, 0, 0);
-+        if (child as i32) <= 0 {
-+            return Err(io::Error::other(format!("KOSLD start failed ({})", child as i32)));
-+        }
-+        for _ in 0..1200 {
-+            if __rustc_kos_link_call(18, 21, child, 0) == 0 {
-+                ptr.write_volatile(1);
-+                let mut count = 0;
-+                let mut code = None;
-+                let bound = ptr.add(1).read_volatile();
-+                if (8..=128).contains(&bound) && bound.is_multiple_of(4) {
-+                    let mut pos = 2;
-+                    let end = (bound / 4) as usize;
-+                    // Expected packet: kernel sender PID, byte length, magic,
-+                    // and status. An unrelated IPC frame is not trusted.
-+                    while pos + 2 <= end {
-+                        let sender = ptr.add(pos).read_volatile();
-+                        let len = ptr.add(pos + 1).read_volatile() as usize;
-+                        if len % 4 != 0 || len / 4 > end - pos - 2 {
-+                            break;
-+                        }
-+                        if sender == child && len == 8
-+                            && ptr.add(pos + 2).read_volatile() == 0x5354534B
-+                        {
-+                            count += 1;
-+                            code = Some(ptr.add(pos + 3).read_volatile());
-+                        }
-+                        pos += 2 + len / 4;
-+                    }
-+                    if pos != end {
-+                        count = 0;
-+                    }
-+                }
-+                ptr.write_volatile(0);
-+                return match (count, code) {
-+                    (1, Some(0)) => Ok(()),
-+                    (1, Some(status)) => Err(io::Error::other(format!("KOSLD link failed ({status}); see board diagnostics"))),
-+                    _ => Err(io::Error::other("KOSLD exited without an unambiguous status report")),
-+                };
-+            }
-+            __rustc_kos_link_call(5, 10, 0, 0);
-+        }
-+        // The child may still hold its private job/output. Never reuse their
-+        // directory or promote the staged output after a timeout.
-+        Err(io::Error::new(ErrorKind::TimedOut, "KOSLD did not exit within 120 seconds"))
++    let response = format!("@{}", path(job)?);
++    match run_status_kex(path(linker)?, &response)? {
++        0 => Ok(()),
++        status => Err(io::Error::other(format!(
++            "KOSLD link failed ({status}); see board diagnostics"
++        ))),
 +    }
 +}
 +
@@ -281,3 +190,13 @@
 +    }
 +    Ok(Output { status: ExitStatus::default(), stdout: Vec::new(), stderr: Vec::new() })
 +}
+--- a/compiler/rustc_codegen_ssa/src/lib.rs
++++ b/compiler/rustc_codegen_ssa/src/lib.rs
+@@ -1,6 +1,7 @@
+ // tidy-alphabetical-start
+ #![feature(deref_patterns)]
+ #![feature(file_buffered)]
++#![cfg_attr(target_os = "kolibrios", feature(kolibrios_process))]
+ #![feature(negative_impls)]
+ #![feature(option_into_flat_iter)]
+ #![feature(trait_alias)]

@@ -33,7 +33,7 @@
  pub fn exit(code: i32) -> ! {
      cfg_select! {
 +        target_os = "kolibrios" => {
-+            let _ = code;
++            crate::os::kolibrios::process::report_exit(code);
 +            crate::sys::pal::kolibrios::exit()
 +        }
          target_os = "hermit" => unsafe { hermit_abi::exit(code) },
@@ -237,3 +237,14 @@
 
  // SAFETY: must be called only once during runtime cleanup.
  // NOTE: this is not guaranteed to run, for example when the program aborts.
+--- a/library/std/src/os/mod.rs
++++ b/library/std/src/os/mod.rs
+@@ -111,6 +111,8 @@
+ pub mod illumos;
+ #[cfg(target_os = "ios")]
+ pub mod ios;
++#[cfg(target_os = "kolibrios")]
++pub mod kolibrios;
+ #[cfg(target_os = "l4re")]
+ pub mod l4re;
+ #[cfg(target_os = "macos")]

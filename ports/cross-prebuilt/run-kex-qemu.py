@@ -17,6 +17,7 @@ guest_name, expect = {
     "scratch-dir": ("HELLO.KEX", "KOLIBRI STD SCRATCH: PASS"),
     "current-exe": ("Run with spaces.KEX", "KOLIBRI CURRENT EXE: PASS"),
     "app-ui": ("HELLO.KEX", "KOLIBRI APP UI: PASS"),
+    "process-status": ("HELLO.KEX", "KOLIBRI PROCESS STATUS: PASS"),
 }[case]
 with tempfile.TemporaryDirectory() as tmp:
     d = Path(tmp)

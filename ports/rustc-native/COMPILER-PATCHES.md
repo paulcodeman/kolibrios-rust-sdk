@@ -26,6 +26,25 @@ Presence is not a guarantee of Rust API compatibility:
   for dependencies whose ABI matches it; it does not by itself establish
   compatibility with Rust proc-macro artifacts or `rustc_driver` dylibs.
 
+## Shared cooperative process status
+
+The Rust startup and exit paths can report a numeric completion code to the
+parent that started them. The experimental `std::os::kolibrios::process`
+helper also accepts the existing KOSLD status protocol, so `rustc` no longer
+owns the start, wait, IPC buffer, or message validation. A child that exits
+without a verifiable report is an error, not success. The `--status=` prefix
+is reserved for cooperating processes and is not included in their argv.
+
+Run the shared-status probe in `direct-link/process-status.rs` against the
+matching sysroot, then verify the resulting KEX using
+`KOS_KEX_CASE=process-status`. The higher-level linker tests cover missing
+reports and preservation of an existing output.
+
+This helper is not `std::process::Command` and does not provide redirected
+stdin/stdout/stderr, environment or current-directory controls. The next
+proof is that a guest parent can obtain clean `rustc -vV` and Cargo target
+information with EOF on stdin and independently captured stdout and stderr.
+
 ## Patch retirement gates
 
 | Current adaptation | Preferred replacement | Don't remove the exception until |
