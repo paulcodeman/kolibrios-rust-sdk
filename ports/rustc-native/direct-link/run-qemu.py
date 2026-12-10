@@ -3,7 +3,7 @@ import json, os, struct, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 product,b,mbr,out=map(lambda s: Path(s).resolve(),sys.argv[1:5]); mode=sys.argv[5]
 out.mkdir()
-assert mode in ("good", "type-error", "link-error", "stale", "no-status")
+assert mode in ("good", "type-error", "link-error", "stale", "no-status", "long-response")
 here=Path(__file__).resolve().parent
 t=b/'qemu/usr/bin'
 with tempfile.TemporaryDirectory(prefix='guest-rust-direct-', dir=os.environ.get("KOS_TMPDIR")) as tmp:
@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix='guest-rust-direct-', dir=os.environ.get
     ini_path=d/'autorun.dat'
     ini_path.write_bytes(b'\r\n'.join(x for x in ini.splitlines() if not x.startswith((b'/SYS/ESKIN',b'/SYS/TITLE.KEX'))) +
         b'\r\n/SYS/DEVELOP/BOARD "" 100\r\n/SYS/TESTLINK.KEX "" 0\r\n')
-    program=here/{"good":"POSITIVE.KEX","stale":"STALE.KEX"}.get(mode, "NEGATIVE.KEX")
+    program=here/{"good":"POSITIVE.KEX","long-response":"POSITIVE.KEX","stale":"STALE.KEX"}.get(mode, "NEGATIVE.KEX")
     for a,v in [(ini_path,'SETTINGS/AUTORUN.DAT'),(program,'TESTLINK.KEX')]:
         sp.run([t/'mcopy','-i',floppy,'-o',a,f'::{v}'],check=True)
     boot.write_bytes(iso.replace(baseimg,floppy.read_bytes(),1)); del iso
@@ -27,19 +27,32 @@ with tempfile.TemporaryDirectory(prefix='guest-rust-direct-', dir=os.environ.get
     sp.run([t/'mcopy','-s','-i',vol,'-o',*sorted(product.iterdir()),'::'],check=True)
     if mode == "no-status":
         sp.run([t/'mcopy','-i',vol,'-o',here/'CHILDNO.KEX','::KOSLD.KEX'],check=True)
+    entry = "MISSING.O" if mode == "link-error" else "ENTRY.O"
+    script = "/hd0/1/RUSTAPP.LD"
+    if mode == "long-response":
+        # These are guest FAT names, not host paths. Require the exact spelling
+        # through Rust startup, the linker's response file and its filesystem.
+        entry = "Вход с пробелами.o"
+        script = "/hd0/1/Схема сборки.ld"
+        for host, guest in [(product/'ENTRY.O', entry), (product/'RUSTAPP.LD', script.removeprefix("/hd0/1/"))]:
+            sp.run([t/'mcopy','-i',vol,'-o',host,'::'+guest],check=True)
     args=[
         "-Zunstable-options","-Zcodegen-backend=llvm",
         "--target","/hd0/1/i686-unknown-kolibrios.json",
         "--sysroot","/hd0/1/SYSROOT","--edition=2024",
         "-C","opt-level=1","-C","lto=off","-C","linker-flavor=ld.lld","-C","linker=/hd0/1/KOSLD.KEX",
-        "-C","link-arg=-T/hd0/1/RUSTAPP.LD",
-        "-C","link-arg=/hd0/1/" + ("MISSING.O" if mode=="link-error" else "ENTRY.O"),
+        "-C","link-arg=-T"+script,
+        "-C","link-arg=/hd0/1/" + entry,
         "--emit=link","--crate-name","direct",
         "/hd0/1/" + ("BAD.RS" if mode=="type-error" else "HELLO.RS"),
         "-o","/tmp0/1/NEWAPP.KEX",
     ]
+    if mode == "long-response":
+        extra = ["-L/hd0/1/Длинный путь для линкера " + str(i) for i in range(10)]
+        assert len(" ".join(extra).encode("utf-8")) > 255
+        args[:0] = ["-Clink-arg=" + arg for arg in extra]
     argfile=d/"BUILD.ARG"
-    argfile.write_text("\n".join(args)+"\n", encoding="ascii")
+    argfile.write_text("\n".join(args)+"\n", encoding="utf-8")
     sp.run([t/'mcopy','-i',vol,argfile,"::BUILD JOB.ARG"],check=True)
     assert sp.run([t/'mtype','-i',vol,'::NEWAPP.KEX'],capture_output=True).returncode
     env=os.environ.copy(); env['LD_LIBRARY_PATH']=str(b/'qemu/usr/lib/x86_64-linux-gnu')
@@ -71,7 +84,7 @@ sp.run(['convert',out/'board.ppm','-crop','400x365+624+270','-resize','1200x1095
 ocr_env=dict(os.environ, OMP_THREAD_LIMIT="1")
 shot=sp.check_output(['tesseract',crop,'stdout','--psm','6'],text=True,stderr=sp.DEVNULL,env=ocr_env)
 (out/'board.txt').write_text(shot); print(shot)
-if mode=='good':
+if mode in ('good', 'long-response'):
     assert not result.returncode and 'DIRECT KEX EXPORT: PASS' in shot and 'NATIVE KOLIBRI STD: PASS' in shot, shot
 else:
     assert result.returncode

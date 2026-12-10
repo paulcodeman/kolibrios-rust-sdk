@@ -77,7 +77,7 @@
  pub mod metadata;
 --- a/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
 +++ b/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,203 @@
 +//! Bridge for an explicit KOSLD.KEX, not a generic process status API.
 +use std::arch::global_asm;
 +use std::ffi::CString;
@@ -146,7 +146,7 @@
 +        if parent == 0 {
 +            return Err(io::Error::other("KOSLD received zero compiler PID"));
 +        }
-+        let params = CString::new(format!("--status={parent:08X} {}", path(job)?))?;
++        let params = CString::new(format!("--status={parent:08X} @{}", path(job)?))?;
 +        if params.as_bytes().len() > 255 {
 +            return Err(invalid("KOSLD job parameter exceeds the loader limit"));
 +        }
@@ -208,6 +208,22 @@
 +    }
 +}
 +
++// GNU LLD interprets whitespace and quotes; escape those and backslashes
++// so the linker receives each UTF-8 argument exactly as rustc constructed it.
++fn push_gnu_arg(out: &mut String, arg: &str) -> io::Result<()> {
++    if arg.is_empty() || arg.bytes().any(|b| b < 32 || b == 127) {
++        return Err(invalid("KOSLD cannot encode empty or multiline arguments"));
++    }
++    for c in arg.chars() {
++        if matches!(c, ' ' | '\\' | '\'' | '"') {
++            out.push('\\');
++        }
++        out.push(c);
++    }
++    out.push('\n');
++    Ok(())
++}
++
 +pub(super) fn run(cmd: &Command, output: &Path, tmpdir: &Path) -> io::Result<Output> {
 +    let built = cmd.command();
 +    let executable = Path::new(built.get_program());
@@ -225,11 +241,11 @@
 +        return Err(invalid("native link output must be a fresh absolute /tmp0/1/*.kex path"));
 +    }
 +    check_absent(output)?;
-+    let job = tmpdir.join("KOSLD.ARG");
++    let job = tmpdir.join("linker-arguments");
 +    let staged = tmpdir.join("KOSLD.KEX");
 +    check_absent(&job)?;
 +    check_absent(&staged)?;
-+    let mut contents = format!("KOSLD-ARGV-1\n{}\n", path(&staged)?);
++    let mut contents = String::new();
 +    let mut args = cmd.get_args().iter();
 +    let mut outputs = 0;
 +
@@ -240,13 +256,11 @@
 +                return Err(invalid("unexpected -o target in KOSLD command"));
 +            }
 +            outputs += 1;
++            push_gnu_arg(&mut contents, "-o")?;
++            push_gnu_arg(&mut contents, path(&staged)?)?;
 +            continue;
 +        }
-+        if arg.is_empty() || arg.bytes().any(|b| b < 32 || b == 127) {
-+            return Err(invalid("KOSLD cannot encode empty or multiline arguments"));
-+        }
-+        contents.push_str(arg);
-+        contents.push('\n');
++        push_gnu_arg(&mut contents, arg)?;
 +    }
 +    if outputs != 1 || contents.len() > 16 * 1024 {
 +        return Err(invalid("KOSLD link job must have one output and fit in 16 KiB"));

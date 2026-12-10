@@ -33,7 +33,18 @@ publish an output. Use a fresh output name and do not have another program
 writing to that path concurrently; this port does not implement atomic
 exclusive creation.
 
-This job format is not a general LLD command line. It uses ELF32/i386 and
-a flat KEX layout; it does not support LTO or native Cargo.
+Alternatively, prefix an absolute GNU response-file name with `@`, for
+example `@/hd0/1/job.rsp`. Put `-o` and the fresh absolute `.kex` path in
+that file along with `-T`, the absolute linker script, and input paths.
+LLVM's GNU response tokenizer supports quoting, backslash escapes, and
+UTF-8 paths. KOSLD accepts one bounded response file (16 KiB) and validates
+its arguments before calling LLD; it does not expand nested `@files`.
+The original job formats continue to work with the new KOSLD.
+
+The native compiler now sends a GNU response file to its companion KOSLD.
+Keep both executables from the same kit: older KOSLD versions do not accept
+this new invocation. The parent still requires an explicit completion
+report from the expected linker PID. This is not a general process API
+or a complete LLD command line, and does not add LTO or native Cargo.
 
 For the compiler-driven protocol, see [native direct linking](../direct-link/).

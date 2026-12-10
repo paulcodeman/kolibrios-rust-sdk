@@ -1,7 +1,10 @@
 #include "lld/Common/Driver.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Allocator.h"
+#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/StringSaver.h"
 #include "llvm/Support/raw_ostream.h"
 #include <cstdint>
 #include <cstring>
@@ -84,6 +87,40 @@ bool parseCompilerJob(StringRef bytes, SmallVectorImpl<std::string> &fields) {
         return false;
     fields.push_back(line.str());
   }
+  return true;
+}
+
+bool parseResponseJob(StringRef bytes, SmallVectorImpl<std::string> &fields) {
+  // Parse exactly one GNU LLD response file. Do not recursively expand @files:
+  // every argument must pass the same KEX validation as a legacy job.
+  if (bytes.contains('\0'))
+    return false;
+  BumpPtrAllocator alloc;
+  StringSaver saver(alloc);
+  SmallVector<const char *, 32> argv;
+  cl::TokenizeGNUCommandLine(bytes, saver, argv);
+  if (argv.size() < 3 || argv.size() > 129)
+    return false;
+  fields.emplace_back(); // output is taken out of the argv sent to LLD
+  for (size_t i = 0; i < argv.size(); ++i) {
+    StringRef arg(argv[i]);
+    if (arg == "-o") {
+      if (!fields[0].empty() || ++i == argv.size() || !absolutePath(argv[i]))
+        return false;
+      fields[0] = argv[i];
+    } else {
+      if (arg.empty())
+        return false;
+      for (unsigned char c : arg)
+        if (c < 32 || c == 127)
+          return false;
+      fields.push_back(arg.str());
+    }
+  }
+  return !fields[0].empty();
+}
+
+bool validateCompilerJob(ArrayRef<std::string> fields) {
   if (fields.size() < 4 || !absolutePath(fields[0]) ||
       !StringRef(fields[0]).ends_with_insensitive(".kex"))
     return false;
@@ -143,16 +180,20 @@ int fail(const char *msg) {
 
 // The KEX entry stub passes the loader's command-line field. This tool
 // accepts a single absolute job file path rather than invoking a shell.
-static int link_job(const char *params) {
-  if (!params || !absolutePath(params))
+static int link_job(StringRef params) {
+  bool response = params.consume_front("@");
+  if (!absolutePath(params))
     return fail("KOSLD: EXPECT ABSOLUTE JOB PATH");
   SmallVector<char, 1024> job;
-  if (!readJob(params, job))
+  if (!readJob(params.data(), job))
     return fail("KOSLD: CANNOT READ JOB");
   SmallVector<std::string, 8> paths;
   StringRef lines(job.data(), job.size());
-  bool compilerJob = lines.consume_front("KOSLD-ARGV-1\n");
-  if (!(compilerJob ? parseCompilerJob(lines, paths) : parseJob(lines, paths)))
+  bool compilerJob = response || lines.consume_front("KOSLD-ARGV-1\n");
+  bool parsed = response ? parseResponseJob(lines, paths)
+                         : compilerJob ? parseCompilerJob(lines, paths)
+                                       : parseJob(lines, paths);
+  if (!parsed || (compilerJob && !validateCompilerJob(paths)))
     return fail("KOSLD: INVALID JOB");
   const auto &output = paths[0];
   file_status st;
@@ -202,7 +243,7 @@ extern "C" int check_data(const char *params) {
       return fail("KOSLD: INVALID STATUS PARENT");
     command = command.drop_front(9);
   }
-  int result = link_job(command.data());
+  int result = link_job(command);
   if (parent) {
     const uint32_t packet[] = {0x5354534Bu, static_cast<uint32_t>(result)};
     unsigned call = 60;
