@@ -27,7 +27,11 @@ builds without changes to its source or manifest. The shared target, startup,
 experimental standard library and KEX layout are provided here.
 
 **Scope:** UTF-8 launcher arguments up to 255 bytes (this adapter's limit),
-reading files by absolute path, and stdout/stderr to the same debug board.
+reading files by absolute path, `std::env::current_exe()` for the
+loader-supplied executable path, and stdout/stderr to the same debug board.
+The executable path can differ from the current directory; it is not taken
+from an argument typed by the user. Like on other OSes, it should not be
+treated as a security identity.
 Environment variables (including `IGNORE_CASE`), working-directory semantics,
 subprocesses, sockets, threads and observable exit statuses are not covered by
 this stage. Programs with OS-specific dependencies may still need porting.

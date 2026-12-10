@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/native-cross-preview, ci/shared-rust-preview, ci/portable-apps-preview]
+    branches: [main, ci/native-cross-preview, ci/shared-rust-preview, ci/portable-apps-preview, ci/current-exe-preview]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
@@ -93,6 +93,8 @@ jobs:
             python -m zipfile -e result/kolibrios-rust-cross-windows-x86_64.zip unpacked
           fi
           python unpacked/compile-kex.py unpacked/hello.rs -o "result/HELLO-$PLATFORM.KEX"
+          python unpacked/compile-kex.py ports/cross-std/kit/current-exe-probe.rs \
+            -o "result/EXEPATH-$PLATFORM.KEX"
           for name in bf console dark fs_demo hwa tiny_wc; do
             python unpacked/compile-kex.py "unpacked/examples/$name.rs" -o "$name.KEX"
           done
@@ -125,6 +127,8 @@ jobs:
           curl -fLsS --retry 3 --max-time 180 https://builds.kolibrios.org/en_US/data/data/kolibri.iso -o stock.iso
           for platform in linux windows; do
             bash ports/cross-prebuilt/verify-kex.sh "downloads/cross-$platform/HELLO-$platform.KEX" stock.iso "proof-$platform"
+            KOS_KEX_CASE=current-exe bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/EXEPATH-$platform.KEX" stock.iso "proof-exe-$platform"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

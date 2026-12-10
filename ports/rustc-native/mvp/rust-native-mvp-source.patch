@@ -1786,10 +1786,38 @@
 +
 +#[cfg(target_os = "kolibrios")]
 +pub(crate) mod kolibrios;
+--- a/library/std/src/sys/path/unix.rs
++++ b/library/std/src/sys/path/unix.rs
+@@ -58,7 +58,13 @@
+ }
+ 
+ pub(crate) fn is_absolute(path: &Path) -> bool {
+-    if cfg!(any(unix, target_os = "hermit", target_os = "wasi", target_os = "motor")) {
++    if cfg!(any(
++        unix,
++        target_os = "hermit",
++        target_os = "kolibrios",
++        target_os = "wasi",
++        target_os = "motor"
++    )) {
+         path.has_root()
+     } else {
+         path.has_root() && path.prefix().is_some()
 --- /dev/null
 +++ b/library/std/src/sys/paths/kolibrios.rs
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,57 @@
 +use crate::{ffi::OsStr, io, path::{Path, PathBuf}, str};
++
++pub fn current_exe() -> io::Result<PathBuf> {
++    let path = crate::sys::args::startup_executable()
++        .map(PathBuf::from)
++        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
++    if path.is_absolute() {
++        Ok(path)
++    } else {
++        Err(io::ErrorKind::InvalidData.into())
++    }
++}
 +
 +pub fn getcwd() -> io::Result<PathBuf> {
 +    let mut bytes = [0u8; 4096];
@@ -1849,9 +1877,9 @@
 +        #[expect(dead_code)]
 +        mod unsupported;
 +        mod imp {
-+            pub use super::kolibrios::{SplitPaths, SplitPathsRef, getcwd, split_paths, split_paths_ref};
++            pub use super::kolibrios::{SplitPaths, SplitPathsRef, current_exe, getcwd, split_paths, split_paths_ref};
 +            pub use super::unsupported::{
-+                JoinPathsError, chdir, current_exe, home_dir, join_paths, temp_dir,
++                JoinPathsError, chdir, home_dir, join_paths, temp_dir,
              };
          }
      }

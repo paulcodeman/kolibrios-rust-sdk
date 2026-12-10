@@ -10,6 +10,10 @@ import time
 
 fixture, start, app, out = map(Path, sys.argv[1:])
 t = fixture / "qemu/usr/bin"
+guest_name, expect = {
+    "hello": ("HELLO.KEX", "CROSS KOLIBRI STD: PASS"),
+    "current-exe": ("Run with spaces.KEX", "KOLIBRI CURRENT EXE: PASS"),
+}[os.environ.get("KOS_KEX_CASE", "hello")]
 with tempfile.TemporaryDirectory() as tmp:
     d = Path(tmp)
     floppy, boot, disk = d / "boot.img", d / "boot.iso", d / "disk.img"
@@ -31,7 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
         f.truncate((2048 + sectors) * 512)
     vol = f"{disk}@@1048576"
     sp.run([t/"mformat", "-i", vol, "-F", "-T", str(sectors), "::"], check=True)
-    sp.run([t/"mcopy", "-i", vol, app, "::HELLO.KEX"], check=True)
+    sp.run([t/"mcopy", "-i", vol, app, f"::{guest_name}"], check=True)
     env = dict(os.environ, LD_LIBRARY_PATH=str(fixture/"qemu/usr/lib/x86_64-linux-gnu"))
     vm = sp.Popen([t/"qemu-system-i386", "-machine","pc,accel=tcg","-m","256",
                    "-bios",fixture/"qemu/usr/share/seabios/bios-256k.bin","-L",fixture/"bios",
@@ -64,4 +68,4 @@ shot=sp.check_output(["tesseract",out/"guest.png","stdout","--psm","6"],text=Tru
                      env=dict(os.environ,OMP_THREAD_LIMIT="1"))
 (out/"board.txt").write_text(shot)
 print(shot)
-assert "CROSS KOLIBRI STD: PASS" in shot, shot
+assert expect in shot, shot

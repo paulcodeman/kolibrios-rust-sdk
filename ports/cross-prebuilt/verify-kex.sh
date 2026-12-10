@@ -25,5 +25,11 @@ else
     [[ -e "$dest" || -L "$dest" ]] || ln -s "$asset" "$dest"
   done
 fi
-fasm "$root/START.asm" "$work/START.KEX"
+arguments=()
+case "${KOS_KEX_CASE:-hello}" in
+  hello) ;;
+  current-exe) arguments+=(-dCURRENT_EXE=1) ;;
+  *) echo 'Unknown KEX smoke test case' >&2; exit 2 ;;
+esac
+fasm "${arguments[@]}" "$root/START.asm" "$work/START.KEX"
 python3 "$root/run-kex-qemu.py" "$work/fixture" "$work/START.KEX" "$program" "$results"

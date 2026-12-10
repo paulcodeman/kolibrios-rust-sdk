@@ -24,6 +24,12 @@ pub fn args() -> Args {
     Args::new(STARTUP_ARGS.get().cloned().unwrap_or_default())
 }
 
+// argv[0] is not supplied by the caller: kolibri_start copies the loaded
+// executable's path into it, separately from the launch parameter string.
+pub(crate) fn startup_executable() -> Option<OsString> {
+    STARTUP_ARGS.get()?.first().cloned()
+}
+
 #[path = "kolibrios_parse.rs"]
 mod parse;
 
@@ -36,15 +42,26 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
         return 2;
     }
     let path = unsafe { CStr::from_ptr(path.cast()) }.to_bytes();
-    // Function 80 can tag the absolute executable path as UTF-8.
-    let path = path.strip_prefix(b"/\x03").unwrap_or(path);
+    // Function 80 can insert the UTF-8 tag after the initial slash.
+    // Strip only the encoding marker, not the root slash it follows.
+    let path = if let Some(tail) = path.strip_prefix(b"/\x03") {
+        if tail.starts_with(b"/") {
+            tail.to_vec()
+        } else {
+            let mut absolute = vec![b'/'];
+            absolute.extend_from_slice(tail);
+            absolute
+        }
+    } else {
+        path.to_vec()
+    };
     let raw = unsafe { CStr::from_ptr(raw.cast()) }.to_bytes();
     let Ok(args) = parse::split_launcher_arguments(raw) else {
         println!("KOLIBRI STARTUP: invalid launch arguments");
         return 2;
     };
     let mut storage: Vec<Vec<u8>> = Vec::new();
-    storage.push(path.to_vec());
+    storage.push(path);
     storage.extend(args);
     let mut pointers: Vec<*const u8> = storage.iter_mut().map(|arg| {
         arg.push(0);

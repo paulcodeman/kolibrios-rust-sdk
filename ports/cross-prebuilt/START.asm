@@ -10,8 +10,14 @@ start:
  or eax,-1
  int 0x40
 align 4
-run: dd 7,0,0,0,0,3,path
-path: db '/hd0/1/HELLO.KEX',0
+if defined CURRENT_EXE
+ run: dd 7,0,params,0,0,3,path
+ path: db '/hd0/1/Run with spaces.KEX',0
+ params: db '"not the executable"',0
+else
+ run: dd 7,0,0,0,0,3,path
+ path: db '/hd0/1/HELLO.KEX',0
+end if
 image:
 rb 4096
 mem:
