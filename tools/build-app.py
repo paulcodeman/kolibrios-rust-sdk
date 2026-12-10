@@ -23,7 +23,7 @@ def require_file(path):
 
 def rustc_version(rustc):
     return dict(line.split(": ", 1) for line in
-                sp.check_output([rustc, "-vV"], text=True).splitlines() if ": " in line)
+                sp.check_output([rustc, "-vV"], encoding="utf-8").splitlines() if ": " in line)
 
 
 def kolibri_configuration(kit, use_cargo):
@@ -37,7 +37,7 @@ def kolibri_configuration(kit, use_cargo):
         raise ValueError(f"This SDK requires a KolibriOS kit built with {NIGHTLY}.")
     if use_cargo:
         rustc = Path(sp.check_output(
-            ["rustup", "which", "--toolchain", NIGHTLY, "rustc"], text=True
+            ["rustup", "which", "--toolchain", NIGHTLY, "rustc"], encoding="utf-8"
         ).strip())
         installed = rustc_version(rustc)
         if installed.get("commit-hash") != REVISION or installed.get("host") != packed.get("host"):
