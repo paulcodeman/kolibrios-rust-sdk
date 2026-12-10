@@ -759,50 +759,7 @@
  # tidy-alphabetical-end
 --- a/compiler/rustc_driver_impl/src/lib.rs
 +++ b/compiler/rustc_driver_impl/src/lib.rs
-@@ -200,8 +200,12 @@
-         HandledOptions::HelpOnly(matches) => (matches, true),
-     };
- 
-+    #[cfg(target_os = "kolibrios")]
-+    eprintln!("RUSTC STEP: options");
-     let sopts =
-         config::build_session_options(&mut default_early_dcx, &matches, warn_unspecified_edition);
-+    #[cfg(target_os = "kolibrios")]
-+    eprintln!("RUSTC STEP: session opts");
-     let ice_file = ice_path_with_config(Some(&sopts.unstable_opts)).clone();
-     let _ = ICE_COLOR.set(sopts.color);
- 
-@@ -210,6 +214,8 @@
-         return;
-     }
- 
-+    #[cfg(target_os = "kolibrios")]
-+    eprintln!("RUSTC STEP: ice path");
-     let input = make_input(&default_early_dcx, &matches.free);
-     let has_input = input.is_some();
-     let (odir, ofile) = make_output(&matches);
-@@ -239,7 +245,11 @@
- 
-     let registered_lints = config.register_lints.is_some();
- 
-+    #[cfg(target_os = "kolibrios")]
-+    eprintln!("RUSTC STEP: before interface");
-     interface::run_compiler(config, |compiler| {
-+        #[cfg(target_os = "kolibrios")]
-+        eprintln!("RUSTC STEP: enter interface");
-         let sess = &compiler.sess;
-         let codegen_backend = &*compiler.codegen_backend;
- 
-@@ -276,6 +286,8 @@
- 
-         // Parse the crate root source code (doesn't parse submodules yet)
-         // Everything else is parsed during macro expansion.
-+        #[cfg(target_os = "kolibrios")]
-+        eprintln!("RUSTC STEP: before parse");
-         let mut krate = passes::parse(sess);
- 
-         // If pretty printing is requested: Figure out the representation, print it and exit
-@@ -1410,6 +1422,13 @@
+@@ -1410,6 +1410,13 @@
      ice_path_with_config(None)
  }
  
@@ -816,7 +773,7 @@
  fn ice_path_with_config(config: Option<&UnstableOptions>) -> &'static Option<PathBuf> {
      if ICE_PATH.get().is_some() && config.is_some() && cfg!(debug_assertions) {
          tracing::warn!(
-@@ -1664,7 +1683,7 @@
+@@ -1664,7 +1671,7 @@
  /// Install our usual `ctrlc` handler, which sets [`rustc_const_eval::CTRL_C_RECEIVED`].
  /// Making this handler optional lets tools can install a different handler, if they wish.
  pub fn install_ctrlc_handler() {
@@ -1010,18 +967,6 @@
 +
 +[target.'cfg(target_os = "kolibrios")'.dependencies]
 +blake3 = { version = "1.5.2", features = ["pure"] }
---- a/compiler/rustc_target/src/spec/json.rs
-+++ b/compiler/rustc_target/src/spec/json.rs
-@@ -17,6 +17,9 @@
- impl Target {
-     /// Loads a target descriptor from a JSON object.
-     pub fn from_json(json: &str) -> Result<(Target, TargetWarnings), String> {
-+        #[cfg(target_os = "kolibrios")]
-+        eprintln!("TARGET JSON INPUT len={} edges={:?}/{:?}", json.len(),
-+            json.as_bytes().first(), json.as_bytes().last());
-         let json_deserializer = &mut serde_json::Deserializer::from_str(json);
- 
-         let json: TargetSpecJson =
 --- a/compiler/rustc_target/src/spec/mod.rs
 +++ b/compiler/rustc_target/src/spec/mod.rs
 @@ -1407,6 +1407,7 @@

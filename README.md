@@ -101,7 +101,8 @@ application needs system features the adapter does not cover.
 
 For contributors: [shared std sources](stdlib/),
 [cross-kit packaging](ports/cross-prebuilt/) and
-[native compiler packaging](ports/rustc-native/release/).
+[native compiler packaging](ports/rustc-native/release/) and
+[native compiler patch retirement gates](ports/rustc-native/COMPILER-PATCHES.md).
 
 ## Issues and licensing
 

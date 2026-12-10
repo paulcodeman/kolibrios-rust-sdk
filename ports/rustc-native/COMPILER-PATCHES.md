@@ -1,0 +1,42 @@
+# Reducing the native compiler patch set
+
+Linux and Windows use the pinned upstream host compiler with the shared
+KolibriOS target runtime. The native toolchain additionally needs to run the
+compiler and its dependencies *on* KolibriOS. Keep these two jobs separate:
+don't require a patched desktop compiler to introduce a native OS feature.
+
+## Stock system components
+
+The stock image used for QEMU tests contains `console.obj`, `libio.obj`,
+`proc_lib.obj`, `libc.obj` and `dll.obj` in its system library directory.
+Presence is not a guarantee of Rust API compatibility:
+
+- [console.obj](https://github.com/KolibriOS/kolibrios/blob/02e71473c3ffcfa750029cd5716546c9b5411926/programs/develop/libraries/console_coff/console.asm)
+  has input and length-based output. It is already used by the SDK's system
+  console. Use it for interactive I/O; don't treat it as a parent's captured
+  child stdout or stderr.
+- [libio.obj](https://github.com/KolibriOS/kolibrios/blob/02e71473c3ffcfa750029cd5716546c9b5411926/programs/develop/libraries/libs-dev/libio/libio.asm)
+  wraps file access, including seek and directory iteration. Its open-or-create
+  path looks up a file and separately calls syscall 70 create, so it is not
+  an implementation of exclusive atomic creation.
+- [proc_lib.obj](https://github.com/KolibriOS/kolibrios/blob/02e71473c3ffcfa750029cd5716546c9b5411926/programs/develop/libraries/proc_lib/proc_lib.asm)
+  exposes file and color dialogs, not a general child wait/status interface.
+- [dll.obj](https://github.com/KolibriOS/kolibrios/blob/02e71473c3ffcfa750029cd5716546c9b5411926/programs/develop/libraries/dll/dll.asm)
+  exposes the system COFF-object loader and symbol lookup. This is worth testing
+  for dependencies whose ABI matches it; it does not by itself establish
+  compatibility with Rust proc-macro artifacts or `rustc_driver` dylibs.
+
+## Patch retirement gates
+
+| Current adaptation | Preferred replacement | Don't remove the exception until |
+| --- | --- | --- |
+| [Archive writer](mvp/rust-native-archive.patch) | Real exclusive creation and safe temp-directory cleanup in the shared runtime | Two guest creators racing on one path produce one success; existing bytes survive; cleanup does not follow links or touch other directories; native rustc builds and consumes a fresh rlib. |
+| [KOSLD bridge](mvp/rust-native-kosld.patch) | Ordinary process launch with exit status/output, and upstream GNU-style response files | A native build actually crosses the stock 255-byte parameter limit and preserves spaces/Cyrillic; missing and failed child status do not count as success; no stale KEX is accepted. |
+| Compiler entry and sysroot overrides | Reuse the normal startup/runtime and standard self-location where supported | Native rustc finds its own matching sysroot from a different working directory, including paths containing spaces. |
+| Serial codegen and LLVM host changes | Reuse existing portable compiler paths where possible and keep OS-specific dependencies in the platform runtime | Runtime threading/TLS/synchronization and LLVM's host needs have independent tests; unsupported features fail explicitly. |
+| mmap, libc types and dynamic loading | Use portable buffered reads where appropriate; use real platform support for mapping or dynamic loading and generic C ABI types where equivalent | Semantics and ABI are verified; no dummy success or fake memory mapping is exposed to applications. |
+
+The JSON target, KEX packaging and KolibriOS `std` implementations are platform
+support, not per-program workarounds. An upstream target and upstream support
+for native host tools are separate milestones. When a prerequisite is missing
+on the stock OS, retain the smallest honest exception and record the reason.
