@@ -1,5 +1,8 @@
 # Build the original Rust Book minigrep inside KolibriOS
 
+For the newer workflow using a native `.rlib` and automatic linking by rustc,
+see [native direct minigrep](../direct-link/minigrep/).
+
 This fixed test builds two crates in a single guest boot. KolibriOS-hosted
 `rustc` compiles the original `lib.rs` and `main.rs`, the native ELF linker
 combines their output with a prebuilt standard library, and the resulting

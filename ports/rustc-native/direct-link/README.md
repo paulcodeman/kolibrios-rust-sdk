@@ -60,3 +60,5 @@ result directory. The last argument is one of `good`, `type-error`,
 `link-error`, `stale`, or `no-status`. Keep the staged launchers alongside
 the runner and run each case in a separate guest. `KOS_TMPDIR` can point at
 a larger scratch directory.
+
+For an unchanged two-crate application, see [native direct minigrep](minigrep/).

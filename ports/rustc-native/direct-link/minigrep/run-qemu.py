@@ -1,0 +1,83 @@
+"""Verify the unmodified Rust Book minigrep through native rustc on stock KolibriOS."""
+import json, os, struct, subprocess as sp, sys, tempfile, time
+from pathlib import Path
+product,b,mbr,out=map(lambda s: Path(s).resolve(),sys.argv[1:5]); mode=sys.argv[5]
+out.mkdir()
+assert mode in ("good", "missing-crate")
+t=b/'qemu/usr/bin'
+with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ.get("KOS_TMPDIR")) as tmp:
+    d=Path(tmp); boot=d/'boot.iso'; floppy=d/'boot.img'; disk=d/'disk.img'
+    baseimg=(b/'short.img').read_bytes(); floppy.write_bytes(baseimg)
+    iso=(b/'short.iso').read_bytes(); assert iso.count(baseimg)==1
+    ini=sp.check_output([t/'mtype','-i',floppy,'::SETTINGS/AUTORUN.DAT'])
+    ini_path=d/'autorun.dat'
+    ini_path.write_bytes(b'\r\n'.join(x for x in ini.splitlines() if not x.startswith((b'/SYS/ESKIN',b'/SYS/TITLE.KEX'))) +
+        b'\r\n/SYS/DEVELOP/BOARD "" 100\r\n/SYS/TESTLINK.KEX "" 0\r\n')
+    program=product/"MINIBLD.KEX"
+    for a,v in [(ini_path,'SETTINGS/AUTORUN.DAT'),(program,'TESTLINK.KEX')]:
+        sp.run([t/'mcopy','-i',floppy,'-o',a,f'::{v}'],check=True)
+    boot.write_bytes(iso.replace(baseimg,floppy.read_bytes(),1)); del iso
+    with mbr.open('rb') as f: header=bytearray(f.read(512))
+    start=struct.unpack_from('<I',header,454)[0]; assert start==2048 and header[450]==0x0C
+    sectors=524288; struct.pack_into('<I',header,458,sectors)
+    with disk.open('wb') as f: f.write(header); f.truncate((start+sectors)*512)
+    vol=f'{disk}@@{start*512}'
+    sp.run([t/'mformat','-i',vol,'-F','-T',str(sectors),'::'],check=True)
+    sp.run([t/'mcopy','-s','-i',vol,'-o',*sorted(product.iterdir()),'::'],check=True)
+    for name in ("MINIGREP.KEX","MINIGREP.RLB","DONE.OK"):
+        assert sp.run([t/'mtype','-i',vol,'::'+name],capture_output=True).returncode, name
+    if mode == "missing-crate":
+        negative=d/"MINIMAIN.ARG"
+        normal=(product/negative.name).read_text()
+        assert normal.count("=/tmp0/1/libminigrep.rlib")==1
+        negative.write_text(normal.replace("=/tmp0/1/libminigrep.rlib","=/tmp0/1/libabsent.rlib"))
+        sp.run([t/'mcopy','-i',vol,'-o',negative,'::MINIMAIN.ARG'],check=True)
+    env=os.environ.copy(); env['LD_LIBRARY_PATH']=str(b/'qemu/usr/lib/x86_64-linux-gnu')
+    vm=sp.Popen([t/'qemu-system-i386','-machine','pc,accel=tcg','-m','512','-bios',b/'qemu/usr/share/seabios/bios-256k.bin','-L',b/'bios','-nic','none','-vga','std','-display','none','-boot','d','-drive',f'file={boot},format=raw,media=cdrom,if=ide,index=2,readonly=on','-drive',f'file={disk},format=raw,if=ide,index=0,cache=directsync','-monitor','none','-qmp','stdio'],stdin=sp.PIPE,stdout=sp.PIPE,text=True,env=env)
+    def send(name, **args):
+        vm.stdin.write(json.dumps({'execute':name,'id':name,'arguments':args})+'\n'); vm.stdin.flush()
+        while line:=vm.stdout.readline():
+            reply=json.loads(line)
+            if reply.get('id')==name:
+                if 'error' in reply: raise RuntimeError(reply)
+                return
+        raise RuntimeError(f'VM ended during {name}')
+    try:
+        assert 'QMP' in json.loads(vm.stdout.readline())
+        send('qmp_capabilities')
+        deadline=time.monotonic()+int(os.environ.get('KOS_CAPTURE_SECONDS','365'))
+        done=False
+        while time.monotonic()<deadline:
+            time.sleep(3)
+            probe=sp.run([t/'mtype','-i',vol,'::DONE.OK'],capture_output=True)
+            if probe.returncode==0 and probe.stdout==b'DONE':
+                done=True
+                break
+        send('screendump',filename=str(out/'board.ppm')); send('quit'); vm.wait(timeout=10)
+    finally:
+        if vm.poll() is None: vm.terminate();vm.wait(timeout=10)
+    result=sp.run([t/'mcopy','-i',vol,'::MINIGREP.KEX',out/'MINIGREP.KEX'],capture_output=True)
+    lib=sp.run([t/'mcopy','-i',vol,'::MINIGREP.RLB',out/'libminigrep.rlib'],capture_output=True)
+
+crop=out/'board.png'
+sp.run(['convert',out/'board.ppm','-crop','400x365+624+270','-resize','1200x1095',crop],check=True)
+ocr_env=dict(os.environ, OMP_THREAD_LIMIT="1")
+shot=sp.check_output(['tesseract',crop,'stdout','--psm','6'],text=True,stderr=sp.DEVNULL,env=ocr_env)
+(out/'board.txt').write_text(shot); print(shot)
+assert done, "guest did not signal completion"
+assert not lib.returncode and 'MINI NATIVE RLIB: PASS' in shot, shot
+archive=(out/'libminigrep.rlib').read_bytes()
+assert archive.startswith(b'!<arch>\n')
+assert len(archive)>36
+print(f'GUEST RLIB: {len(archive)} bytes')
+if mode=='good':
+    assert not result.returncode and 'MINI DIRECT KEX: PASS' in shot and 'MINI GUEST RUN: DONE' in shot, shot
+    p=(out/'MINIGREP.KEX').read_bytes()
+    assert p[:8]==b'MENUET01' and struct.unpack_from('<I',p,16)[0]==len(p)
+    assert 'Only needle wins' in shot and 'Another needle match' in shot, shot
+    assert 'must not print' not in shot.lower() and 'KOSLD: PASS' in shot, shot
+    print(f'GUEST LINKED KEX: {len(p)} bytes')
+else:
+    assert result.returncode and 'MINI DIRECT KEX: ABSENT' in shot, shot
+    assert 'libabsent.rlib' in shot or 'extern location' in shot, shot
+    print('GUEST LINKED KEX: absent')
