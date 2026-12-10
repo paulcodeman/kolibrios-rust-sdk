@@ -4,7 +4,7 @@ use crate::os::kolibrios::process::write_stream;
 #[path = "unsupported.rs"]
 #[allow(dead_code)]
 mod unsupported;
-pub use unsupported::{STDIN_BUF_SIZE, Stdin, is_ebadf, panic_output};
+pub use unsupported::{STDIN_BUF_SIZE, Stdin, panic_output};
 
 pub struct Stdout;
 pub struct Stderr;
@@ -32,3 +32,6 @@ impl Write for Stderr {
 
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
+
+// Capture transport failures are real I/O errors, not closed standard fds.
+pub fn is_ebadf(_: &io::Error) -> bool { false }
