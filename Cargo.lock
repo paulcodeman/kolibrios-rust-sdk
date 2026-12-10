@@ -11,4 +11,12 @@ name = "kolibrios-app-ui"
 version = "0.1.0"
 dependencies = [
  "kolibrios-abi",
+ "kolibrios-console",
+]
+
+[[package]]
+name = "kolibrios-console"
+version = "0.1.0"
+dependencies = [
+ "kolibrios-abi",
 ]

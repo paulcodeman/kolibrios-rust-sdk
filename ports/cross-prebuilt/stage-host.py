@@ -76,7 +76,7 @@ with zipfile.ZipFile(a.target_zip) as z:
         parser.error("target bundle does not contain a unique std library and metadata")
 root = Path(__file__).resolve().parents[2]
 shutil.copytree(root / "examples", a.output / "examples", ignore=shutil.ignore_patterns("README.md", "target"))
-for name in ("kolibrios-abi", "kolibrios-app-ui"):
+for name in ("kolibrios-abi", "kolibrios-app-ui", "kolibrios-console"):
     shutil.copytree(root / "crates" / name, a.output / "crates" / name,
                     ignore=shutil.ignore_patterns("target"))
 shutil.copyfile(a.output / "examples" / "hello.rs", a.output / "hello.rs")

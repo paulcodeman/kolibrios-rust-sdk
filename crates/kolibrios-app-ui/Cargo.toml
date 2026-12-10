@@ -10,10 +10,12 @@ path = "src/lib.rs"
 [features]
 # A bundled single-source rustc example uses the same files via #[path].
 default = ["cargo-abi"]
-cargo-abi = ["dep:kolibrios-abi"]
+cargo-abi = ["dep:kolibrios-abi", "dep:kolibrios-console"]
 
 [target.'cfg(target_os = "kolibrios")'.dependencies]
 kolibrios-abi = { path = "../kolibrios-abi", optional = true }
+
+kolibrios-console = { path = "../kolibrios-console", optional = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("kolibrios"))'] }

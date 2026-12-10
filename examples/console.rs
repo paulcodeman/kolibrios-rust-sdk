@@ -2,12 +2,12 @@
 use std::io::{self, Write};
 
 #[cfg(target_os = "kolibrios")]
-#[path = "../crates/kolibrios-app-ui/src/lib.rs"]
-mod app_ui;
+#[path = "../crates/kolibrios-console/src/lib.rs"]
+mod system_console;
 
 fn main() -> io::Result<()> {
     #[cfg(target_os = "kolibrios")]
-    let console = app_ui::SystemConsole::open(c"Rust console")?;
+    let console = system_console::SystemConsole::open(c"Rust console")?;
     #[cfg(target_os = "kolibrios")]
     let mut output = console.output();
     #[cfg(not(target_os = "kolibrios"))]

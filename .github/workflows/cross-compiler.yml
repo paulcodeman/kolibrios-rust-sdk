@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture]
+    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
@@ -10,6 +10,7 @@ on:
       - 'examples/**'
       - 'crates/kolibrios-abi/**'
       - 'crates/kolibrios-app-ui/**'
+      - 'crates/kolibrios-console/**'
       - 'ports/rustc-native/release/make-qemu-fixture.py'
       - 'ports/cross-std/**'
       - 'stdlib/**'

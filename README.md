@@ -93,8 +93,9 @@ Cargo does not yet run natively inside KolibriOS.
 
 Start with ordinary Rust and `std` for files, arguments, collections and
 memory. Keep KolibriOS-specific code behind an adapter. For example,
-[kolibrios-app-ui](crates/kolibrios-app-ui/) uses native windows and consoles on KolibriOS,
-and the terminal on Linux and Windows.
+[kolibrios-app-ui](crates/kolibrios-app-ui/) uses native windows on KolibriOS
+and a terminal UI on Linux and Windows. Console-only programs can use
+[kolibrios-console](crates/kolibrios-console/) without the GUI adapter.
 
 Only use the [low-level KolibriOS ABI](crates/kolibrios-abi/) when your
 application needs system features the adapter does not cover.

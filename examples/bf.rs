@@ -2,8 +2,8 @@
 use std::io::{self, BufRead, Read, Write};
 
 #[cfg(all(not(test), target_os = "kolibrios"))]
-#[path = "../crates/kolibrios-app-ui/src/lib.rs"]
-mod app_ui;
+#[path = "../crates/kolibrios-console/src/lib.rs"]
+mod system_console;
 
 #[derive(Debug)]
 enum RunError {
@@ -117,7 +117,7 @@ fn repl(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
 fn main() -> io::Result<()> {
     #[cfg(target_os = "kolibrios")]
     {
-        let console = app_ui::SystemConsole::open(c"Brainfuck")?;
+        let console = system_console::SystemConsole::open(c"Brainfuck")?;
         repl(console.input(), console.output())
     }
     #[cfg(not(target_os = "kolibrios"))]
