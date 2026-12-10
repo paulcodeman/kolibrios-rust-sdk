@@ -4,6 +4,26 @@ db 'MENUET01'
 dd 1,start,image,mem,mem,0,0
 start:
  cld
+ if defined RELOCATED_FLAT | defined RELOCATED_BIN
+  ; A child inherits this working directory, distinct from both install paths.
+  mov eax,30
+  mov ebx,4
+  mov ecx,other_cwd
+  mov esi,3
+  int 0x40
+  mov eax,30
+  mov ebx,5
+  mov ecx,buf
+  mov edx,512
+  mov esi,3
+  int 0x40
+  cmp eax,8
+  jne fail
+  cmp dword [buf],'/tmp'
+  jne fail
+  cmp dword [buf+4],'0/1'
+  jne fail
+ end if
  if STALE = 1
   mov eax,80
   mov ebx,make_stale
@@ -102,7 +122,15 @@ run: dd 7,0,0,0,0,3,kex
 export: dd 2,0,0,0,buf,3,artifact
 read: dd 0,0,0,2097152,buf,3,kex
 make_stale: dd 2,0,0,8,sentinel,3,kex
-rustc: db '/hd0/1/RUSTC.KEX',0
+other_cwd: db '/tmp0/1',0
+rustc:
+ if defined RELOCATED_FLAT
+  db '/hd0/1/Portable Rust/RUSTC.KEX',0
+ else if defined RELOCATED_BIN
+  db '/hd0/1/Portable Rust/BIN/RUSTC.KEX',0
+ else
+  db '/hd0/1/RUSTC.KEX',0
+ end if
 kex: db '/tmp0/1/NEWAPP.KEX',0
 artifact: db '/hd0/1/NEWAPP.KEX',0
 ; Exercise one quoted response-file argument with spaces in the filename.

@@ -20,6 +20,45 @@ db 'MENUET01'
 dd 1, start_loader, end_loader, {memory}, {stack}, {params}, {path}
 start_loader:
  cld
+ ; The kernel wrote the loader's absolute pathname to the KEX path buffer.
+ ; Locate the sidecar beside this executable, not on a specific disk.
+ mov esi, {path}
+ mov ecx, {params - path}
+ mov edi, payload_path
+ xor ebp, ebp
+ cmp byte [esi], '/'
+ jne read_error
+ ; An optional function-80 UTF-8 marker is not part of the filename.
+ cmp byte [esi+1], 3
+ jne .copy
+ add esi, 2
+ sub ecx, 2
+ cmp byte [esi], '/'
+ je .copy
+ mov al, '/'
+ stosb
+ mov ebp, edi
+.copy:
+ test ecx, ecx
+ jz read_error
+ dec ecx
+ lodsb
+ test al, al
+ jz .copy_end
+ stosb
+ cmp al, '/'
+ jne .copy
+ mov ebp, edi
+ jmp .copy
+.copy_end:
+ test ebp, ebp
+ jz read_error
+ cmp ebp, edi
+ je read_error
+ mov edi, ebp
+ mov esi, payload_basename
+ mov ecx, payload_basename_end - payload_basename
+ rep movsb
  ; Query the exact size before reading the independently shipped image.
  mov eax, 80
  mov ebx, info_request
@@ -75,7 +114,9 @@ request: dd 0,0,0,0,{start}
 info_request: dd 5,0,0,0,file_info
  dd 3
  dd payload_path
-payload_path: db '/hd0/1/RUSTC.BIN',0
+payload_basename: db 'RUSTC.BIN',0
+payload_basename_end:
+payload_path: times {params - path + 16} db 0
 error_text: db 'RUSTC LOADER: could not read compiler image',10,0
 file_info: times 560 db 0
 end_loader:

@@ -24,6 +24,8 @@ RS
 cp -- "$stage/product/HELLO.RS" "$stage/product/BAD.RS"
 printf 'const _BAD: u32 = "not u32";\n' >> "$stage/product/BAD.RS"
 fasm -dGOOD=1 -dSTALE=0 "$root/TESTLINK.asm" "$stage/POSITIVE.KEX"
+fasm -dGOOD=1 -dSTALE=0 -dRELOCATED_FLAT=1 "$root/TESTLINK.asm" "$stage/FLAT.KEX"
+fasm -dGOOD=1 -dSTALE=0 -dRELOCATED_BIN=1 "$root/TESTLINK.asm" "$stage/BIN.KEX"
 fasm -dGOOD=0 -dSTALE=0 "$root/TESTLINK.asm" "$stage/NEGATIVE.KEX"
 fasm -dGOOD=0 -dSTALE=1 "$root/TESTLINK.asm" "$stage/STALE.KEX"
 fasm "$root/CHILDNO.asm" "$stage/CHILDNO.KEX"

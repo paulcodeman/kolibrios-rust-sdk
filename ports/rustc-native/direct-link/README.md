@@ -20,8 +20,6 @@ board to see the compiler's diagnostics and the application's output.
 -Zcodegen-backend=llvm
 --target
 /hd0/1/i686-unknown-kolibrios.json
---sysroot
-/hd0/1/SYSROOT
 --edition=2024
 -C
 opt-level=1
@@ -46,7 +44,9 @@ direct
 The bootstrapped compiler, standard library and startup object are
 prebuilt. The sample Rust source, object files, compiler-generated
 allocator and final KEX are built and linked inside the guest. The
-compiler requires a fresh output on the guest RAM disk, an explicit linker
+compiler locates target libraries next to its executable in `SYSROOT`
+(or in `lib/rustlib` above a standard `bin` installation). An explicit
+`--sysroot` still overrides that default. The compiler requires a fresh output on the guest RAM disk, an explicit linker
 path and script, and a cooperative success report from that linker.
 An unrelated process exit is not treated as success. The linker handles
 a bounded subset of GNU LLD arguments for i386 and validates the KEX
@@ -60,7 +60,9 @@ The staged QEMU regression runner takes the `product` directory,
 a stock test ISO fixture directory, its FAT32 MBR fixture, and a new
 result directory. It uses a quoted response-file path containing spaces.
 The last argument is one of `good`, `type-error`,
-`link-error`, `stale`, or `no-status`. Keep the staged launchers alongside
+`link-error`, `stale`, `no-status`, `long-response`, `relocated-flat`
+or `relocated-bin`. The latter two compile without `--sysroot` from a
+subdirectory containing spaces. Keep the staged launchers alongside
 the runner and run each case in a separate guest. `KOS_TMPDIR` can point at
 a larger scratch directory.
 

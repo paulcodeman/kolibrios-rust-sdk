@@ -929,21 +929,6 @@
  
          let mut inner = std::ptr::null_mut();
          let err = ffi::build_string(|err| unsafe {
---- a/compiler/rustc_session/src/config.rs
-+++ b/compiler/rustc_session/src/config.rs
-@@ -1462,7 +1462,11 @@
- 
- impl Sysroot {
-     pub fn new(explicit: Option<PathBuf>) -> Sysroot {
--        Sysroot { explicit, default: filesearch::default_sysroot() }
-+        #[cfg(target_os = "kolibrios")]
-+        let default = explicit.clone().unwrap_or_default();
-+        #[cfg(not(target_os = "kolibrios"))]
-+        let default = filesearch::default_sysroot();
-+        Sysroot { explicit, default }
-     }
- 
-     /// Return explicit sysroot if it was passed with `--sysroot`, or default sysroot otherwise.
 --- a/compiler/rustc_session/src/filesearch.rs
 +++ b/compiler/rustc_session/src/filesearch.rs
 @@ -257,9 +257,9 @@
@@ -958,6 +943,36 @@
  }
  
  fn current_dll_path() -> Result<PathBuf, String> {
+@@ -274,8 +274,29 @@
+         .clone()
+ }
+ 
++#[cfg(target_os = "kolibrios")]
++pub(crate) fn default_sysroot() -> PathBuf {
++    let Ok(exe) = env::current_exe() else {
++        return PathBuf::new();
++    };
++    let Some(dir) = exe.parent() else {
++        return PathBuf::new();
++    };
++    // Prefer the normal $sysroot/bin/rustc layout when installed in one.
++    if dir.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.eq_ignore_ascii_case("bin"))
++        && let Some(root) = dir.parent()
++        && root.join("lib").join("rustlib").is_dir()
++    {
++        return root.to_owned();
++    }
++    // Existing native ZIPs ship RUSTC.KEX beside SYSROOT, not in bin.
++    // Return the intended root even when missing so rustc emits its normal diagnostic.
++    dir.join("SYSROOT")
++}
++
+ /// This function checks if sysroot is found using env::args().next(), and if it
+ /// is not found, finds sysroot from current rustc_driver dll.
++#[cfg(not(target_os = "kolibrios"))]
+ pub(crate) fn default_sysroot() -> PathBuf {
+     fn default_from_rustc_driver_dll() -> Result<PathBuf, String> {
+         let dll = current_dll_path()?;
 --- a/compiler/rustc_span/Cargo.toml
 +++ b/compiler/rustc_span/Cargo.toml
 @@ -22,3 +22,6 @@
