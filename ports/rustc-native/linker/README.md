@@ -35,5 +35,6 @@ writing to that path concurrently; this port does not implement atomic
 exclusive creation.
 
 This job format is not a general LLD command line. It uses ELF32/i386 and
-a flat KEX layout; it does not support LTO, automatic linking by rustc, or
-native Cargo yet.
+a flat KEX layout; it does not support LTO or native Cargo.
+
+For the compiler-driven protocol, see [native direct linking](../direct-link/).

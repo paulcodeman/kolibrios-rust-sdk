@@ -127,6 +127,9 @@ a freestanding Rust sample compiles, links and runs in stock KolibriOS
 without a host compiler or linker during the guest run. Normal SDK
 cross-compilation is unchanged.
 
+[Direct native linking](ports/rustc-native/direct-link/): let native rustc
+invoke the companion linker and write a fresh `.KEX` from one Rust source.
+
 [Earlier std and upstream tokenizer experiment](ports/rustc-native/).
 
 ## Contributions and licensing

@@ -71,6 +71,58 @@ bool parseJob(StringRef bytes, SmallVectorImpl<std::string> &paths) {
   return paths.size() >= 3 && StringRef(paths[0]).ends_with_insensitive(".kex");
 }
 
+// Keep the compiler-generated link order and flags. Output is always staged
+// by this program; options that bypass the validated output are not accepted.
+bool parseCompilerJob(StringRef bytes, SmallVectorImpl<std::string> &fields) {
+  while (!bytes.empty()) {
+    StringRef line;
+    std::tie(line, bytes) = bytes.split('\n');
+    if (line.empty() || fields.size() >= 128)
+      return false;
+    for (unsigned char c : line)
+      if (c < 32 || c == 127)
+        return false;
+    fields.push_back(line.str());
+  }
+  if (fields.size() < 4 || !absolutePath(fields[0]) ||
+      !StringRef(fields[0]).ends_with_insensitive(".kex"))
+    return false;
+  unsigned scripts = 0, inputs = 0;
+  for (size_t i = 1; i < fields.size(); ++i) {
+    StringRef a = fields[i];
+    if (absolutePath(a)) {
+      ++inputs;
+    } else if (a == "-T" || a == "--script" || a == "-L") {
+      if (++i == fields.size() || !absolutePath(fields[i]))
+        return false;
+      scripts += a != "-L";
+    } else if (a.consume_front("-T") || a.consume_front("--script=")) {
+      if (!absolutePath(a))
+        return false;
+      ++scripts;
+    } else if (a.consume_front("-L")) {
+      if (!absolutePath(a))
+        return false;
+    } else if (a == "-z") {
+      if (++i == fields.size() ||
+          (fields[i] != "norelro" && fields[i] != "noexecstack"))
+        return false;
+    } else if (a == "-m") {
+      if (++i == fields.size() || fields[i] != "elf_i386")
+        return false;
+    } else if (a != "--as-needed" && a != "--no-as-needed" && a != "-Bstatic" &&
+               a != "-Bdynamic" && a != "--eh-frame-hdr" && a != "--gc-sections" &&
+               a != "--no-gc-sections" && a != "--strip-debug" && a != "--strip-all" &&
+               a != "-O0" && a != "-O1" && a != "-O2" &&
+               a != "--start-group" && a != "--end-group" && a != "--static" &&
+               a != "-static" && a != "--no-undefined") {
+      llvm::errs() << "KOSLD: UNSUPPORTED ARG: " << a << '\n';
+      return false;
+    }
+  }
+  return scripts == 1 && inputs > 0;
+}
+
 bool validKex(StringRef bytes) {
   if (bytes.size() < 36 || bytes.size() > MaxOutput ||
       !bytes.starts_with("MENUET01"))
@@ -91,14 +143,16 @@ int fail(const char *msg) {
 
 // The KEX entry stub passes the loader's command-line field. This tool
 // accepts a single absolute job file path rather than invoking a shell.
-extern "C" int check_data(const char *params) {
+static int link_job(const char *params) {
   if (!params || !absolutePath(params))
     return fail("KOSLD: EXPECT ABSOLUTE JOB PATH");
   SmallVector<char, 1024> job;
   if (!readJob(params, job))
     return fail("KOSLD: CANNOT READ JOB");
   SmallVector<std::string, 8> paths;
-  if (!parseJob(StringRef(job.data(), job.size()), paths))
+  StringRef lines(job.data(), job.size());
+  bool compilerJob = lines.consume_front("KOSLD-ARGV-1\n");
+  if (!(compilerJob ? parseCompilerJob(lines, paths) : parseJob(lines, paths)))
     return fail("KOSLD: INVALID JOB");
   const auto &output = paths[0];
   file_status st;
@@ -106,9 +160,10 @@ extern "C" int check_data(const char *params) {
     return fail("KOSLD: OUTPUT NOT AVAILABLE");
 
   SmallVector<const char *, 16> args = {
-      "ld.lld", "-m", "elf_i386", "--oformat=binary", "-o", "-", "-T",
-      paths[1].c_str()};
-  for (size_t i = 2; i < paths.size(); ++i)
+      "ld.lld", "-m", "elf_i386", "--oformat=binary", "-o", "-"};
+  if (!compilerJob)
+    args.push_back("-T");
+  for (size_t i = 1; i < paths.size(); ++i)
     args.push_back(paths[i].c_str());
   const lld::DriverDef defs[] = {{lld::Gnu, &lld::elf::link}};
   SmallVector<char, 256> bytes, diagnostic;
@@ -134,4 +189,31 @@ extern "C" int check_data(const char *params) {
     return fail("KOSLD: OUTPUT WRITE FAILED");
   }
   return 0;
+}
+
+// Optional, cooperative status for the native build driver. Terminating a
+// KolibriOS process does not itself make its return code available to a caller.
+extern "C" int check_data(const char *params) {
+  StringRef command = params ? StringRef(params) : StringRef();
+  uint32_t parent = 0;
+  if (command.consume_front("--status=")) {
+    if (command.size() < 10 || command[8] != ' ' ||
+        command.take_front(8).getAsInteger(16, parent) || !parent)
+      return fail("KOSLD: INVALID STATUS PARENT");
+    command = command.drop_front(9);
+  }
+  int result = link_job(command.data());
+  if (parent) {
+    const uint32_t packet[] = {0x5354534Bu, static_cast<uint32_t>(result)};
+    unsigned call = 60;
+    asm volatile("int $0x40" : "+a"(call)
+                 : "b"(2), "c"(parent), "d"(packet), "S"(sizeof packet)
+                 : "memory", "cc");
+    if (call) {
+      llvm::errs() << "KOSLD: STATUS UNDELIVERED\n";
+      if (!result)
+        result = 1;
+    }
+  }
+  return result;
 }

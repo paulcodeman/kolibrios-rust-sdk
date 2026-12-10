@@ -1,0 +1,62 @@
+# Link from the compiler inside KolibriOS
+
+The experimental native rustc can invoke its companion
+[`KOSLD.KEX`](../linker/) to produce a fresh application directly. Use
+the pinned [native build](../mvp/) and stage its matching standard library,
+target JSON, startup object and linker script:
+
+```sh
+bash ports/rustc-native/direct-link/prepare.sh /path/to/kolibri-mvp /tmp/native-direct
+```
+
+Copy the contents of `/tmp/native-direct/product` to `/hd0/1` on a fresh
+FAT disk in KolibriOS. Put the following in `/hd0/1/BUILD.ARG`, one
+argument per line. Start `/hd0/1/RUSTC.KEX` with the parameter
+`@/hd0/1/BUILD.ARG`. The output is `/tmp0/1/NEWAPP.KEX`; use the debug
+board to see the compiler's diagnostics and the application's output.
+
+```text
+-Zunstable-options
+-Zcodegen-backend=llvm
+--target
+/hd0/1/i686-unknown-kolibrios.json
+--sysroot
+/hd0/1/SYSROOT
+--edition=2024
+-C
+opt-level=1
+-C
+lto=off
+-C
+linker-flavor=ld.lld
+-C
+linker=/hd0/1/KOSLD.KEX
+-C
+link-arg=-T/hd0/1/RUSTAPP.LD
+-C
+link-arg=/hd0/1/ENTRY.O
+--emit=link
+--crate-name
+direct
+/hd0/1/HELLO.RS
+-o
+/tmp0/1/NEWAPP.KEX
+```
+
+The bootstrapped compiler, standard library and startup object are
+prebuilt. The sample Rust source, object files, compiler-generated
+allocator and final KEX are built and linked inside the guest. The
+compiler requires a fresh output on the guest RAM disk, an explicit linker
+path and script, and a cooperative success report from that linker.
+An unrelated process exit is not treated as success. The linker handles
+a bounded subset of GNU LLD arguments for i386 and validates the KEX
+before the compiler moves it to the final name. Use one writer per
+output path. This is not a native Cargo or general process API; Linux
+and Windows cross builds do not use this bridge.
+
+The staged QEMU regression runner takes the `product` directory,
+a stock test ISO fixture directory, its FAT32 MBR fixture, and a new
+result directory. The last argument is one of `good`, `type-error`,
+`link-error`, `stale`, or `no-status`. Keep the staged launchers alongside
+the runner and run each case in a separate guest. `KOS_TMPDIR` can point at
+a larger scratch directory.

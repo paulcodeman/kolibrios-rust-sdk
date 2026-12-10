@@ -18,6 +18,7 @@ mkdir "$D/upstream-rust" "$D/rust-src"
 curl -fLsS --retry 2 --max-time 180 https://codeload.github.com/rust-lang/rust/tar.gz/3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1 |tar -xz --strip-components=1 -C "$D/upstream-rust"
 patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-mvp-source.patch"
 patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-archive.patch"
+patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-kosld.patch"
 # The GitHub archive omits this submodule. The rust-src component from
 # the already revision-checked nightly includes the matching sources.
 backtrace_src="$T/lib/rustlib/src/rust/library/backtrace"
@@ -79,6 +80,7 @@ python3 rust-ffi/make-sidecar-driver.py "$D/rustc-sidecar.raw" "$D/kolibri-mvp"
 fasm "$D/kolibri-mvp/rustc-loader.asm" "$D/kolibri-mvp/RUSTC.KEX"
 bash build-native-pipeline-linker.sh
 cp "$D/rust-native-pipeline-lld.kex" "$D/kolibri-mvp/LINKIT.KEX"
+bash "$P/../linker/build.sh" "$D" "$D/kolibri-mvp/KOSLD.KEX"
 as --32 lld-fixture/pipeline-entry.s -o "$D/kolibri-mvp/ENTRY.O"
 cp rust-ffi/rustapp-clean.ld "$D/kolibri-mvp/RUSTAPP.LD"
 cp rust-ffi/test-nocore-rustc.rs "$D/kolibri-mvp/GOOD.RS"
