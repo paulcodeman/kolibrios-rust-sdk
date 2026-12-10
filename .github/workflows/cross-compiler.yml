@@ -29,8 +29,10 @@ jobs:
       - name: Build current shared KolibriOS target runtime
         run: |
           set -euo pipefail
+          toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$toolchain" --profile minimal --component rust-src
           bash ports/cross-std/kit/stage-sysroot.sh target
-          rust_library="$(rustc --print sysroot)/lib/rustlib/src/rust/library"
+          rust_library="$(rustc +"$toolchain" --print sysroot)/lib/rustlib/src/rust/library"
           python3 ports/cross-std/kit/collect-crate-notices.py             "${CARGO_HOME:-$HOME/.cargo}" target/LICENSES/crates "$rust_library/Cargo.lock"
           mkdir shared
           (cd target; python3 -m zipfile -c ../shared/target.zip i686-unknown-kolibrios.json ENTRY.O RUSTAPP.LD SYSROOT LICENSES)
