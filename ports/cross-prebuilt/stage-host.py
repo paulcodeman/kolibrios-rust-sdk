@@ -75,6 +75,7 @@ with zipfile.ZipFile(a.target_zip) as z:
     if len(list(libdir.glob("libstd-*.rlib"))) != 1 or len(list(libdir.glob("libstd-*.rmeta"))) != 1:
         parser.error("target bundle does not contain a unique std library and metadata")
 root = Path(__file__).resolve().parents[2]
-shutil.copyfile(root / "examples" / "hello.rs", a.output / "hello.rs")
+shutil.copytree(root / "examples", a.output / "examples", ignore=shutil.ignore_patterns("README.md"))
+shutil.copyfile(a.output / "examples" / "hello.rs", a.output / "hello.rs")
 for name in ("compile-kex.py", "README.md"):
     shutil.copyfile(Path(__file__).with_name(name), a.output / name)

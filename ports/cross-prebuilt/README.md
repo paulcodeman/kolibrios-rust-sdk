@@ -25,3 +25,8 @@ The repository keeps the source of the bundled hello.rs in examples/.
 
 The two host kits get the same freshly built target artifact. The native
 KolibriOS kit uses the same [sysroot build script](../cross-std/kit/stage-sysroot.sh).
+
+Use the same command with any source under `examples/`, for instance
+`python3 compile-kex.py examples/hwa.rs -o HWA.KEX`. See the
+[examples guide](https://github.com/paulcodeman/kolibrios-rust-sdk/tree/main/examples)
+for what each program does.

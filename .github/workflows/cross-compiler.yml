@@ -2,12 +2,12 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/native-cross-preview, ci/shared-rust-preview]
+    branches: [main, ci/native-cross-preview, ci/shared-rust-preview, ci/modern-examples-preview]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
       - 'ports/cross-prebuilt/**'
-      - 'examples/hello.rs'
+      - 'examples/**'
       - 'ports/rustc-native/release/make-qemu-fixture.py'
       - 'ports/cross-std/**'
       - 'ports/rustc-native/mvp/rust-native-mvp-source.patch'
@@ -92,6 +92,9 @@ jobs:
             python -m zipfile -e result/kolibrios-rust-cross-windows-x86_64.zip unpacked
           fi
           python unpacked/compile-kex.py unpacked/hello.rs -o "result/HELLO-$PLATFORM.KEX"
+          for name in bf console dark fs_demo hwa tiny_wc; do
+            python unpacked/compile-kex.py "unpacked/examples/$name.rs" -o "$name.KEX"
+          done
           printf '%s\n' 'fn main() { let _: u32 = "not u32"; }' > bad.rs
           if python unpacked/compile-kex.py bad.rs -o result/BAD.KEX; then exit 1; fi
           test ! -e result/BAD.KEX
