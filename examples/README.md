@@ -47,9 +47,8 @@ memory. Only add an OS-specific adapter where you need it: for example,
 [app-port](app-port/) keeps GUI and console calls separate from app logic.
 Use app-port as a Cargo path dependency. The standalone examples include
 the same source directly because the prebuilt KEX wrapper takes a single
-entry file. The native backend and the older SDK share one
-[KolibriOS ABI](../crates/kolibrios-abi/) implementation; application code
-does not call it directly.
+entry file. Its native backend uses the [KolibriOS ABI](../crates/kolibrios-abi/);
+application code does not call it directly.
 
 For a multi-crate project, see the
 [unmodified Rust Book minigrep](../ports/rustc-native/direct-link/minigrep/),

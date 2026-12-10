@@ -1,63 +1,23 @@
-name: Check KolibriOS SDK and downstream builds
+name: Check portable Rust examples
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
-  linux-sdk:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y fasm
-      - run: rustup show
-      - run: sh test/fasm-build.sh
-      - run: sh test/downstream.sh
-      - run: python3 test/portable-examples.py
-
-  # Build the official Win32 console binary from pinned source. CI is
-  # independent of the availability of the upstream binary download server.
-  fasm-windows-bootstrap:
-    runs-on: ubuntu-24.04
-    steps:
-      - run: sudo apt-get update && sudo apt-get install -y fasm
-      - name: Build Windows FASM from upstream 1.73.35
-        run: |
-          git init upstream
-          git -C upstream fetch --depth 1 https://github.com/tgrysztar/fasm.git 225ce90e81e69877ab42505f7713e3d3fd531d42
-          git -C upstream checkout --detach FETCH_HEAD
-          python3 - <<'PYCODE'
-          from pathlib import Path
-          for p in Path("upstream/SOURCE").rglob("*"):
-              if p.is_file():
-                  out = Path("fasm-build") / str(p.relative_to("upstream")).lower()
-                  out.parent.mkdir(parents=True, exist_ok=True)
-                  out.write_bytes(p.read_bytes())
-          PYCODE
-          (cd fasm-build/source/win32 && fasm fasm.asm ../../../FASM.EXE)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fasm-windows-bootstrap
-          path: FASM.EXE
-          if-no-files-found: error
-
-  windows-native:
-    needs: fasm-windows-bootstrap
-    name: Windows SDK and downstream build
-    runs-on: windows-2022
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: "Rust SDK checkout"
+  examples:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
-          path: "Rust SDK checkout"
-      - uses: actions/download-artifact@v4
-        with:
-          name: fasm-windows-bootstrap
-          path: "Rust SDK checkout/.fasm-bootstrap"
-      - name: Point Windows at the bootstrapped console FASM
-        run: |
-          $fasm = (Resolve-Path '.fasm-bootstrap/FASM.EXE').Path
-          "FASM=$fasm" >> $env:GITHUB_ENV
+          path: "Rust checkout"
+          persist-credentials: false
       - run: rustup show
-      - run: python test/native-build.py
+        working-directory: "Rust checkout"
+      - run: cargo check --workspace --locked
+        working-directory: "Rust checkout"
       - run: python test/portable-examples.py
+        working-directory: "Rust checkout"

@@ -67,9 +67,7 @@ memory. Keep KolibriOS-specific code behind an adapter. For example,
 and the terminal on Linux and Windows.
 
 Only use the [low-level KolibriOS ABI](crates/kolibrios-abi/) when your
-application needs system features the adapter does not cover. The existing
-`kos` library remains available to freestanding downstream projects and
-shares those native bindings; it is not required for new `std` applications.
+application needs system features the adapter does not cover.
 
 For contributors: [shared target and std sources](ports/cross-std/),
 [cross-kit packaging](ports/cross-prebuilt/) and

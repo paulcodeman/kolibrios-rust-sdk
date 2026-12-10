@@ -45,7 +45,7 @@ export KOLIBRIOS_EXPERIMENTAL_STD=1 CARGO_INCREMENTAL=0
 cd -- "$work"
 cargo rustc --release --target "$work/i686-unknown-kolibrios.json" -Zjson-target-spec \
     -Zbuild-std=std,panic_abort -Zbuild-std-features=compiler-builtins-mem -- \
-    -C opt-level=1 -C save-temps=yes \
+    -C opt-level=1 \
     -C "link-arg=-T$root/application.ld" -C "link-arg=$work/ENTRY.O"
 rel=SYSROOT/LIB/RUSTLIB/i686-unknown-kolibrios/LIB
 mkdir -p "$work/disk/$rel"
@@ -57,18 +57,6 @@ std_metadata=("$work/disk/$rel"/libstd-*.rmeta)
 std_rlibs=("$work/disk/$rel"/libstd-*.rlib)
 [[ ${#std_metadata[@]} = 1 && ${#std_rlibs[@]} = 1 ]] || { echo 'Missing unique std library and metadata' >&2; exit 1; }
 if ! [[ -s ${std_metadata[0]} && -s ${std_rlibs[0]} ]]; then exit 1; fi
-# Include only the compiler-generated default allocator forwarders. The host
-# bootstrap main is never copied into the guest or linked with its application.
-shims=()
-while IFS= read -r -d '' object; do
-    syms=$(nm -g --defined-only "$object" 2>/dev/null || :)
-    if printf '%s\n' "$syms" | grep -q ' T .*__rust_alloc$' &&
-       ! printf '%s\n' "$syms" | grep -q ' T main$'; then
-        shims+=("$object")
-    fi
-done < <(find "$build" -name '*.o' -type f -print0)
-[[ ${#shims[@]} = 1 ]] || { echo 'Missing unique default allocator shim' >&2; exit 1; }
-cp -- "${shims[0]}" "$work/disk/SHIM.O"
 cp -- "$work/"{ENTRY.O,i686-unknown-kolibrios.json} "$work/disk/"
 cp -- "$root/application.ld" "$work/disk/RUSTAPP.LD"
 mkdir -- "$out"

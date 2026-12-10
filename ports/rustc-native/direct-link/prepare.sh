@@ -8,22 +8,25 @@ fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 mvp=$(realpath -e -- "$1")
 output=$(realpath -m -- "$2")
-test -s "$mvp/KOSLD.KEX"
+for f in RUSTC.KEX RUSTC.BIN KOSLD.KEX; do
+    test -s "$mvp/$f"
+done
 test ! -e "$output"
-stage=$(mktemp -d)
+stage=$(mktemp -d --tmpdir="$(dirname -- "$output")")
 trap 'rm -rf -- "$stage"' EXIT
-bash "$root/../std-smoke/prepare.sh" "$mvp" "$stage/std"
-mkdir "$stage/product"
-cp -r -- "$stage/std/"{RUSTC.KEX,RUSTC.BIN,SYSROOT,ENTRY.O,HELLO.RS,BAD.RS,i686-unknown-kolibrios.json} "$stage/product/"
-cp -- "$mvp/KOSLD.KEX" "$stage/product/"
-# Remove the fixed archive list and allocator shim. The native compiler
-# automatically supplies the allocator object and links its own dependencies.
-sed '/^INPUT(/,$d' "$stage/std/RUSTAPP.LD" > "$stage/product/RUSTAPP.LD"
+bash "$root/../../cross-std/kit/stage-sysroot.sh" "$stage/product"
+cp -- "$mvp/"{RUSTC.KEX,RUSTC.BIN,KOSLD.KEX} "$stage/product/"
+cat > "$stage/product/HELLO.RS" <<'RS'
+fn main() {
+    println!("NATIVE KOLIBRI STD: PASS");
+}
+RS
+cp -- "$stage/product/HELLO.RS" "$stage/product/BAD.RS"
+printf 'const _BAD: u32 = "not u32";\n' >> "$stage/product/BAD.RS"
 fasm -dGOOD=1 -dSTALE=0 "$root/TESTLINK.asm" "$stage/POSITIVE.KEX"
 fasm -dGOOD=0 -dSTALE=0 "$root/TESTLINK.asm" "$stage/NEGATIVE.KEX"
 fasm -dGOOD=0 -dSTALE=1 "$root/TESTLINK.asm" "$stage/STALE.KEX"
 fasm "$root/CHILDNO.asm" "$stage/CHILDNO.KEX"
 cp -- "$root/run-qemu.py" "$stage/run-qemu.py"
-rm -rf -- "$stage/std"
 mv -T -- "$stage" "$output"
 trap - EXIT

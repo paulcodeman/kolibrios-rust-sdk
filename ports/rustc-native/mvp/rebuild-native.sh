@@ -82,14 +82,5 @@ bash build-runtime-recovery.sh
 KOS_HOST_TRIPLE=i686-unknown-kolibrios bash rust-ffi/build-sidecar-driver.sh
 python3 rust-ffi/make-sidecar-driver.py "$D/rustc-sidecar.raw" "$D/kolibri-mvp"
 fasm "$D/kolibri-mvp/rustc-loader.asm" "$D/kolibri-mvp/RUSTC.KEX"
-bash build-native-pipeline-linker.sh
-cp "$D/rust-native-pipeline-lld.kex" "$D/kolibri-mvp/LINKIT.KEX"
 bash "$P/../linker/build.sh" "$D" "$D/kolibri-mvp/KOSLD.KEX"
-as --32 lld-fixture/pipeline-entry.s -o "$D/kolibri-mvp/ENTRY.O"
-cp rust-ffi/rustapp-clean.ld "$D/kolibri-mvp/RUSTAPP.LD"
-cp rust-ffi/test-nocore-rustc.rs "$D/kolibri-mvp/GOOD.RS"
-cp rust-ffi/test-nocore-bad.rs "$D/kolibri-mvp/BAD.RS"
-for name in launch-good-ram launch-bad-ram launch-native-linker export-object; do
-  fasm "rust-ffi/$name.asm" "$D/kolibri-mvp/$name.kex"
-done
 find "$D/kolibri-mvp" -maxdepth 1 -type f -print

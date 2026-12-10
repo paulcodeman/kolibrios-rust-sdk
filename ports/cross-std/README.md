@@ -3,7 +3,7 @@
 Build a regular Cargo binary **on x86-64 Linux** and run the resulting `.kex`
 in KolibriOS. The compiler stays on Linux; the guest needs neither
 `RUSTC.BIN` nor an extra runtime file. This is separate from the
-[native compiler experiment](../rustc-native/mvp/).
+[native compiler](../rustc-native/).
 
 Install Bash, Git, GNU binutils, Python 3 and the pinned Rust nightly:
 

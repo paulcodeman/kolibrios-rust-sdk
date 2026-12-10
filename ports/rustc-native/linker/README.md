@@ -2,8 +2,7 @@
 
 `KOSLD.KEX` links ELF32/i386 inputs into a flat KolibriOS executable using
 the ported LLVM LLD. It takes explicit input and output names and does not
-run the application it creates. The older fixed `LINKIT.KEX` fixture is
-unchanged.
+run the application it creates.
 
 ## Build and use
 
