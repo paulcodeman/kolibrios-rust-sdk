@@ -27,7 +27,7 @@ else
 fi
 arguments=()
 case "${KOS_KEX_CASE:-hello}" in
-  hello|scratch-dir|root-build) ;;
+  hello|scratch-dir|root-build|app-ui) ;;
   current-exe) arguments+=(-dCURRENT_EXE=1) ;;
   *) echo 'Unknown KEX smoke test case' >&2; exit 2 ;;
 esac

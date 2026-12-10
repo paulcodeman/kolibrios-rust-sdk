@@ -16,8 +16,8 @@ they use native windows and the stock console. Application logic is shared.
 
 Follow the [quick start](../README.md#quick-start-linux-and-windows) to get the
 cross kit. From its extracted directory, build any of these sources from this
-repository. Keep the repository layout intact: `app-port/` uses the shared native ABI
-under `crates/kolibrios-abi/`.
+repository. Keep the `examples/` and `crates/` directories together:
+the UI examples use `crates/kolibrios-app-ui/` and its native ABI dependency.
 
 ```sh
 python3 compile-kex.py /path/to/kolibrios-rust-sdk/examples/hwa.rs -o HWA.KEX
@@ -44,8 +44,8 @@ to the file examples on desktop, where the system boot file is not present.
 
 For a new port, use ordinary Rust and `std` for files, arguments, and
 memory. Only add an OS-specific adapter where you need it: for example,
-[app-port](app-port/) keeps GUI and console calls separate from app logic.
-Use app-port as a Cargo path dependency. The standalone examples include
+[kolibrios-app-ui](../crates/kolibrios-app-ui/) keeps GUI and console calls separate from app logic.
+Use it as a Cargo path dependency. The standalone examples include
 the same source directly because the prebuilt KEX wrapper takes a single
 entry file. Its native backend uses the [KolibriOS ABI](../crates/kolibrios-abi/);
 application code does not call it directly.

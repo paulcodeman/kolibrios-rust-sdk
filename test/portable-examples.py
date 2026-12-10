@@ -33,8 +33,11 @@ with tempfile.TemporaryDirectory(prefix="rust port examples ") as directory:
     check(bf, data=b",.\nz\n\n", expected=("Enter BF code: z\n",))
     check(bf, data=b" " * 2048 + b"\n,.\nz\n\n", expected=("Enter BF code: z\n",))
     check(bf, data=b"[\n\n", expected=("Unmatched [",))
-    check(build("hwa"), data=b"\n\nq\n", expected=(
+    hwa = build("hwa")
+    check(hwa, data=b"\n\nq\n", expected=(
         "Button pressed: 0 times", "Button pressed: 1 time", "Button pressed: 2 times"))
+    long = check(hwa, data=b" " * 2048 + b"\nq\n")
+    assert b"Button pressed: 1 time" not in long.stdout
     check(build("dark"), data=b"\n\nq\n", expected=(
         "Current theme: Light", "Current theme: Dark"))
     fs_demo = build("fs_demo")

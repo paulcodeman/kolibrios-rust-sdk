@@ -3,12 +3,12 @@
 version = 4
 
 [[package]]
-name = "kolibri-app-port"
+name = "kolibrios-abi"
+version = "0.1.0"
+
+[[package]]
+name = "kolibrios-app-ui"
 version = "0.1.0"
 dependencies = [
  "kolibrios-abi",
 ]
-
-[[package]]
-name = "kolibrios-abi"
-version = "0.1.0"

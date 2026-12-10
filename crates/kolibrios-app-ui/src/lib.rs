@@ -1,4 +1,4 @@
-//! A small portable boundary for the examples; application state lives outside it.
+//! Native KolibriOS windows and consoles with a terminal view on desktop hosts.
 #![allow(dead_code)] // Standalone examples select only the API they use.
 
 use std::{ffi::CStr, io};
@@ -13,22 +13,9 @@ use kolibri as platform;
 #[cfg(not(target_os = "kolibrios"))]
 use terminal as platform;
 
-pub struct Console(platform::Console);
-
-impl Console {
-    pub fn open(title: &CStr) -> io::Result<Self> {
-        platform::Console::open(title).map(Self)
-    }
-
-    pub fn read_line<'a>(&self, buffer: &'a mut [u8]) -> io::Result<Option<&'a [u8]>> {
-        self.0.read_line(buffer)
-    }
-
-    pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
-        self.0.write(bytes)
-    }
-}
-
+#[cfg(target_os = "kolibrios")]
+#[cfg_attr(not(feature = "cargo-abi"), allow(unused_imports))]
+pub use kolibri::SystemConsole;
 
 /// A minimal view model. Desktop terminals display the same text and actions;
 /// only KolibriOS draws the window in its native GUI.
@@ -43,12 +30,11 @@ pub struct View<'a> {
     pub action_text: u32,
 }
 
-pub enum Action {
+enum Action {
     Activate,
     Redraw,
     Quit,
 }
-
 
 pub fn language() -> u32 {
     platform::language()

@@ -1,7 +1,7 @@
 //! Localized button counter with no platform-specific application state.
-#[path = "app-port/src/lib.rs"]
-mod app_port;
-use app_port::View;
+#[path = "../crates/kolibrios-app-ui/src/lib.rs"]
+mod app_ui;
+use app_ui::View;
 
 #[derive(Default)]
 struct Counter(u32);
@@ -25,12 +25,12 @@ impl Counter {
 
 fn main() -> std::io::Result<()> {
     let mut counter = Counter::default();
-    let language = app_port::language();
-    app_port::run(|activated| {
+    let language = app_ui::language();
+    app_ui::run(|activated| {
         if activated {
             counter.activate();
         }
-        app_port::render(View {
+        app_ui::render(View {
             title: c"Hey Kolibri",
             size: (300, 180),
             lines: &["Hello from Rust!", &counter.label(language)],

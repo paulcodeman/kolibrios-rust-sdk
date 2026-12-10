@@ -10,12 +10,14 @@ import time
 
 fixture, start, app, out = map(Path, sys.argv[1:])
 t = fixture / "qemu/usr/bin"
+case = os.environ.get("KOS_KEX_CASE", "hello")
 guest_name, expect = {
     "hello": ("HELLO.KEX", "CROSS KOLIBRI STD: PASS"),
     "root-build": ("HELLO.KEX", "KOLIBRI ROOT BUILD: PASS"),
     "scratch-dir": ("HELLO.KEX", "KOLIBRI STD SCRATCH: PASS"),
     "current-exe": ("Run with spaces.KEX", "KOLIBRI CURRENT EXE: PASS"),
-}[os.environ.get("KOS_KEX_CASE", "hello")]
+    "app-ui": ("HELLO.KEX", "KOLIBRI APP UI: PASS"),
+}[case]
 with tempfile.TemporaryDirectory() as tmp:
     d = Path(tmp)
     floppy, boot, disk = d / "boot.img", d / "boot.iso", d / "disk.img"
@@ -39,12 +41,13 @@ with tempfile.TemporaryDirectory() as tmp:
     sp.run([t/"mformat", "-i", vol, "-F", "-T", str(sectors), "::"], check=True)
     sp.run([t/"mcopy", "-i", vol, app, f"::{guest_name}"], check=True)
     env = dict(os.environ, LD_LIBRARY_PATH=str(fixture/"qemu/usr/lib/x86_64-linux-gnu"))
+    extra = ["-usb", "-device", "usb-tablet"] if case == "app-ui" else []
     vm = sp.Popen([t/"qemu-system-i386", "-machine","pc,accel=tcg","-m","256",
                    "-bios",fixture/"qemu/usr/share/seabios/bios-256k.bin","-L",fixture/"bios",
                    "-nic","none","-vga","std","-display","none","-boot","d",
                    "-drive",f"file={boot},format=raw,media=cdrom,if=ide,index=2,readonly=on",
                    "-drive",f"file={disk},format=raw,if=ide,index=0",
-                   "-monitor","none","-qmp","stdio"], stdin=sp.PIPE,stdout=sp.PIPE,text=True,env=env)
+                   "-monitor","none","-qmp","stdio", *extra], stdin=sp.PIPE,stdout=sp.PIPE,text=True,env=env)
     def send(command, **args):
         vm.stdin.write(json.dumps({"execute":command,"id":command,"arguments":args})+"\n")
         vm.stdin.flush()
@@ -58,6 +61,38 @@ with tempfile.TemporaryDirectory() as tmp:
         assert "QMP" in json.loads(vm.stdout.readline())
         send("qmp_capabilities")
         time.sleep(int(os.environ.get("KOS_CAPTURE_SECONDS", "18")))
+        if case == "app-ui":
+            def key(code):
+                send("send-key", keys=[{"type": "qcode", "data": code}])
+                time.sleep(0.3)
+
+            key("z")
+            key("ret")
+            time.sleep(3)
+            initial = out / "guest-ui.ppm"
+            send("screendump", filename=str(initial))
+            with initial.open("rb") as f:
+                assert f.readline().strip() == b"P6"
+                width, height = map(int, f.readline().split())
+            def click(x, y):
+                send("input-send-event", events=[
+                    {"type": "abs", "data": {"axis": "x", "value": x * 32767 // (width - 1)}},
+                    {"type": "abs", "data": {"axis": "y", "value": y * 32767 // (height - 1)}},
+                ])
+                time.sleep(0.25)
+                for down in (True, False):
+                    send("input-send-event", events=[
+                        {"type": "btn", "data": {"button": "left", "down": down}},
+                    ])
+                    time.sleep(0.3)
+
+            # The probe's window is at (50, 50) with its button at client
+            # (10, 42). Bring the debug board forward after the click:
+            # console.obj intentionally keeps the finished console visible.
+            click(108, 126)
+            time.sleep(1)
+            click(781, 10)
+            time.sleep(1)
         send("screendump", filename=str(out/"guest.ppm"))
         send("quit")
         vm.wait(timeout=10)

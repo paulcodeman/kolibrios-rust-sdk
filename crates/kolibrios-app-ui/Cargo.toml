@@ -1,5 +1,5 @@
 [package]
-name = "kolibri-app-port"
+name = "kolibrios-app-ui"
 version = "0.1.0"
 edition = "2024"
 publish = false
@@ -13,7 +13,7 @@ default = ["cargo-abi"]
 cargo-abi = ["dep:kolibrios-abi"]
 
 [target.'cfg(target_os = "kolibrios")'.dependencies]
-kolibrios-abi = { path = "../../crates/kolibrios-abi", optional = true }
+kolibrios-abi = { path = "../kolibrios-abi", optional = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("kolibrios"))'] }

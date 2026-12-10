@@ -1,9 +1,9 @@
 //! Interactive Brainfuck interpreter with bounded tape, nesting and execution.
-#[cfg(not(test))]
-#[path = "app-port/src/lib.rs"]
-mod app_port;
-#[cfg(not(test))]
-use app_port::Console;
+use std::io::{self, BufRead, Read, Write};
+
+#[cfg(all(not(test), target_os = "kolibrios"))]
+#[path = "../crates/kolibrios-app-ui/src/lib.rs"]
+mod app_ui;
 
 #[derive(Debug)]
 enum RunError {
@@ -73,36 +73,70 @@ fn interpret(
     Err(RunError::Program("Instruction limit reached"))
 }
 
-#[cfg(not(test))]
-fn main() -> std::io::Result<()> {
-    let console = Console::open(c"Brainfuck")?;
-    let mut input = [0u8; 1000];
+// Keep the sample lightweight while discarding the remainder of an overlong line.
+fn read_limited(input: &mut impl BufRead, buffer: &mut Vec<u8>, limit: u64) -> io::Result<usize> {
+    buffer.clear();
+    let count = input.take(limit).read_until(b'\n', buffer)?;
+    if count as u64 == limit && buffer.last() != Some(&b'\n') {
+        input.skip_until(b'\n')?;
+    }
+    Ok(count)
+}
+
+fn repl(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    let mut program = Vec::with_capacity(999);
+    let mut byte = Vec::with_capacity(1);
     loop {
-        console.write(b"Enter BF code: ")?;
-        let Some(line) = console.read_line(&mut input)? else { break };
-        let end = line.iter().rposition(|b| !matches!(b, b'\r' | b'\n')).map_or(0, |i| i + 1);
+        output.write_all(b"Enter BF code: ")?;
+        output.flush()?;
+        if read_limited(&mut input, &mut program, 999)? == 0 {
+            break;
+        }
+        let end = program.iter().rposition(|b| !matches!(b, b'\r' | b'\n')).map_or(0, |i| i + 1);
         if end == 0 {
             break;
         }
         let read_byte = || {
-            let mut input = [0; 64];
-            Ok(console.read_line(&mut input)?
-                .and_then(|line| line.first().copied())
-                .unwrap_or(0))
+            read_limited(&mut input, &mut byte, 1)?;
+            Ok(byte.first().copied().unwrap_or(0))
         };
-        match interpret(&line[..end], read_byte, |byte| console.write(&[byte])) {
+        match interpret(&program[..end], read_byte, |b| {
+            output.write_all(&[b])?;
+            output.flush()
+        }) {
             Ok(()) => {}
-            Err(RunError::Program(message)) => console.write(message.as_bytes())?,
+            Err(RunError::Program(message)) => output.write_all(message.as_bytes())?,
             Err(RunError::Io(error)) => return Err(error),
         }
-        console.write(b"\n")?;
+        writeln!(output)?;
     }
     Ok(())
+}
+
+#[cfg(not(test))]
+fn main() -> io::Result<()> {
+    #[cfg(target_os = "kolibrios")]
+    {
+        let console = app_ui::SystemConsole::open(c"Brainfuck")?;
+        repl(console.input(), console.output())
+    }
+    #[cfg(not(target_os = "kolibrios"))]
+    repl(io::stdin().lock(), io::stdout().lock())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_and_drains_bounded_lines() {
+        let mut input = vec![b' '; 2048];
+        input.extend_from_slice(b"\n,.\nzrest\n\n");
+        let mut output = Vec::new();
+        repl(io::Cursor::new(input), &mut output).unwrap();
+        assert!(output.windows(b"Enter BF code: z\n".len())
+            .any(|w| w == b"Enter BF code: z\n"));
+    }
 
     #[test]
     fn loops_and_input() {
