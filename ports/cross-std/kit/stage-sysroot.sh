@@ -28,8 +28,7 @@ test -d "$library" || { echo "Install rust-src for $tool" >&2; exit 2; }
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cp -a -- "$library" "$work/library"
-(cd "$work"; git apply --whitespace=nowarn --include='library/*' "$root/../../rustc-native/mvp/rust-native-mvp-source.patch")
-cp -a -- "$root/../overlay/library/." "$work/library/"
+bash "$root/../../../stdlib/prepare.sh" "$work"
 cp -- "$root/i686-unknown-kolibrios.json" "$work/"
 as --32 "$root/entry.s" -o "$work/ENTRY.O"
 mkdir "$work/src"

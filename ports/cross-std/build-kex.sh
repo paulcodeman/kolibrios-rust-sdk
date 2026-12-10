@@ -37,8 +37,7 @@ work=$(mktemp -d)
 temporary=
 trap 'rm -rf -- "$work"; if [[ -n $temporary ]]; then rm -f -- "$temporary"; fi' EXIT
 cp -a -- "$library" "$work/library"
-(cd "$work"; git apply --whitespace=nowarn --include='library/*' "$root/../rustc-native/mvp/rust-native-mvp-source.patch")
-cp -a -- "$root/overlay/library/." "$work/library/"
+bash "$root/../../stdlib/prepare.sh" "$work"
 as --32 "$root/kit/entry.s" -o "$work/entry.o"
 export PATH="$toolchain_bin:$PATH"
 export RUSTC="$toolchain_bin/rustc" RUSTC_BOOTSTRAP=1 KOLIBRIOS_EXPERIMENTAL_STD=1 CARGO_INCREMENTAL=0

@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/remove-legacy-sdk]
+    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
@@ -11,7 +11,7 @@ on:
       - 'crates/kolibrios-abi/**'
       - 'ports/rustc-native/release/make-qemu-fixture.py'
       - 'ports/cross-std/**'
-      - 'ports/rustc-native/mvp/rust-native-mvp-source.patch'
+      - 'stdlib/**'
       - 'rust-toolchain.toml'
 concurrency:
   group: kolibrios-cross-${{ github.ref }}
@@ -95,6 +95,8 @@ jobs:
           python unpacked/compile-kex.py unpacked/hello.rs -o "result/HELLO-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/cross-std/kit/current-exe-probe.rs \
             -o "result/EXEPATH-$PLATFORM.KEX"
+          python unpacked/compile-kex.py ports/cross-std/kit/scratch-dir-probe.rs \
+            -o "result/SCRATCH-$PLATFORM.KEX"
           for name in bf console dark fs_demo hwa tiny_wc; do
             python unpacked/compile-kex.py "unpacked/examples/$name.rs" -o "$name.KEX"
           done
@@ -129,6 +131,8 @@ jobs:
             bash ports/cross-prebuilt/verify-kex.sh "downloads/cross-$platform/HELLO-$platform.KEX" stock.iso "proof-$platform"
             KOS_KEX_CASE=current-exe bash ports/cross-prebuilt/verify-kex.sh \
               "downloads/cross-$platform/EXEPATH-$platform.KEX" stock.iso "proof-exe-$platform"
+            KOS_KEX_CASE=scratch-dir bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/SCRATCH-$platform.KEX" stock.iso "proof-scratch-$platform"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

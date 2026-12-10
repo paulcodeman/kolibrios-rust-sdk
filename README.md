@@ -51,7 +51,8 @@ for the run arguments and expected output.
 
 ## What works today
 
-All three kits use the same [target sources and sysroot build](ports/cross-std/).
+All three kits use the same [KolibriOS standard library sources](stdlib/) and
+[target sysroot build](ports/cross-std/kit/stage-sysroot.sh).
 Fixes to the standard library, startup or linker layout are picked up when
 building new kits; they do not change archives already published. The alpha supports regular `fn main()`, formatted output,
 launcher arguments and file reads. It is not a full port of `std`:
@@ -69,7 +70,7 @@ and the terminal on Linux and Windows.
 Only use the [low-level KolibriOS ABI](crates/kolibrios-abi/) when your
 application needs system features the adapter does not cover.
 
-For contributors: [shared target and std sources](ports/cross-std/),
+For contributors: [shared std sources](stdlib/),
 [cross-kit packaging](ports/cross-prebuilt/) and
 [native compiler packaging](ports/rustc-native/release/).
 

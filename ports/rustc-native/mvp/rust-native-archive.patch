@@ -37,23 +37,3 @@
  
          Ok(any_entries)
      }
---- a/library/std/src/sys/fs/kolibrios.rs
-+++ b/library/std/src/sys/fs/kolibrios.rs
-@@ -483,8 +483,15 @@
-     unsupported()
- }
- 
--pub fn rmdir(_p: &Path) -> io::Result<()> {
--    unsupported()
-+pub fn rmdir(p: &Path) -> io::Result<()> {
-+    workspace_output(p)?;
-+    let path = absolute_path(p)?;
-+    if !query_attr(&path)?.file_type().is_dir() {
-+        return Err(io::ErrorKind::NotADirectory.into());
-+    }
-+    // KolibriOS rejects deletion of nonempty directories at the syscall.
-+    let (code, _) = unsafe { request(8, 0, crate::ptr::null(), 0, &path) };
-+    if code == 0 { Ok(()) } else { Err(fs_error(code)) }
- }
- 
- pub fn remove_dir_all(_path: &Path) -> io::Result<()> {

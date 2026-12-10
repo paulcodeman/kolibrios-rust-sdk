@@ -5,7 +5,7 @@ in KolibriOS. The compiler stays on Linux; the guest needs neither
 `RUSTC.BIN` nor an extra runtime file. This is separate from the
 [native compiler](../rustc-native/).
 
-Install Bash, Git, GNU binutils, Python 3 and the pinned Rust nightly:
+Install Bash, Git, GNU binutils, Patch, Python 3 and the pinned Rust nightly:
 
 ```sh
 rustup toolchain install nightly-2026-11-12 --component rust-src --component llvm-tools-preview
@@ -35,10 +35,9 @@ treated as a security identity.
 Environment variables (including `IGNORE_CASE`), working-directory semantics,
 subprocesses, sockets, threads and observable exit statuses are not covered by
 this stage. Programs with OS-specific dependencies may still need porting.
-No changes to the existing `no_std` SDK.
 
 The Linux and Windows cross kits and the native KolibriOS kit build their
 sysroot with [stage-sysroot.sh](kit/stage-sysroot.sh) from the current revision.
 Both cross jobs use the same staged artifact. They do not download a sysroot
 from an earlier release. The Cargo helper also uses this target, startup and
-standard-library source.
+[common standard-library source](../../stdlib/).

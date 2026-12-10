@@ -1,0 +1,239 @@
+--- a/library/std/build.rs
++++ b/library/std/build.rs
+@@ -17,7 +17,11 @@
+     println!("cargo::rustc-check-cfg=cfg(no_global_oom_handling)");
+
+     println!("cargo:rustc-check-cfg=cfg(restricted_std)");
+-    if target_os == "linux"
++    println!("cargo:rerun-if-env-changed=KOLIBRIOS_EXPERIMENTAL_STD");
++    let kolibrios_preview =
++        target_os == "kolibrios" && env::var("KOLIBRIOS_EXPERIMENTAL_STD").as_deref() == Ok("1");
++    if kolibrios_preview
++        || target_os == "linux"
+         || target_os == "android"
+         || target_os == "netbsd"
+         || target_os == "dragonfly"
+--- a/library/std/src/sys/alloc/mod.rs
++++ b/library/std/src/sys/alloc/mod.rs
+@@ -64,6 +64,10 @@
+ }
+
+ cfg_select! {
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        use kolibrios as imp;
++    }
+     any(target_family = "unix", target_os = "wasi", target_os = "teeos", target_os = "trusty") => {
+         mod unix;
+         use unix as imp;
+--- a/library/std/src/sys/exit.rs
++++ b/library/std/src/sys/exit.rs
+@@ -93,6 +93,10 @@
+
+ pub fn exit(code: i32) -> ! {
+     cfg_select! {
++        target_os = "kolibrios" => {
++            let _ = code;
++            crate::sys::pal::kolibrios::exit()
++        }
+         target_os = "hermit" => unsafe { hermit_abi::exit(code) },
+         target_os = "linux" => unsafe {
+             unique_thread_exit();
+--- a/library/std/src/sys/fs/mod.rs
++++ b/library/std/src/sys/fs/mod.rs
+@@ -46,6 +46,10 @@
+     target_os = "vexos" => {
+         mod vexos;
+         use vexos as imp;
++    }
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        use kolibrios as imp;
+     }
+     _ => {
+         mod unsupported;
+--- a/library/std/src/sys/io/error/mod.rs
++++ b/library/std/src/sys/io/error/mod.rs
+@@ -31,7 +31,7 @@
+         mod xous;
+         pub use xous::*;
+     }
+-    any(target_os = "vexos", target_family = "wasm", target_os = "zkvm", target_os = "trusty") => {
++    any(target_os = "kolibrios", target_os = "vexos", target_family = "wasm", target_os = "zkvm", target_os = "trusty") => {
+         mod generic;
+         pub use generic::*;
+     }
+--- a/library/std/src/sys/pal/unsupported/mod.rs
++++ b/library/std/src/sys/pal/unsupported/mod.rs
+@@ -2,3 +2,6 @@
+
+ mod common;
+ pub use common::*;
++
++#[cfg(target_os = "kolibrios")]
++pub(crate) mod kolibrios;
+--- a/library/std/src/sys/path/unix.rs
++++ b/library/std/src/sys/path/unix.rs
+@@ -58,7 +58,13 @@
+ }
+
+ pub(crate) fn is_absolute(path: &Path) -> bool {
+-    if cfg!(any(unix, target_os = "hermit", target_os = "wasi", target_os = "motor")) {
++    if cfg!(any(
++        unix,
++        target_os = "hermit",
++        target_os = "kolibrios",
++        target_os = "wasi",
++        target_os = "motor"
++    )) {
+         path.has_root()
+     } else {
+         path.has_root() && path.prefix().is_some()
+--- a/library/std/src/sys/paths/mod.rs
++++ b/library/std/src/sys/paths/mod.rs
+@@ -8,6 +8,17 @@
+             pub use super::unsupported::{
+                 JoinPathsError, SplitPaths, SplitPathsRef, chdir, current_exe, home_dir,
+                 join_paths, split_paths, split_paths_ref,
++            };
++        }
++    }
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        #[expect(dead_code)]
++        mod unsupported;
++        mod imp {
++            pub use super::kolibrios::{SplitPaths, SplitPathsRef, current_exe, getcwd, split_paths, split_paths_ref};
++            pub use super::unsupported::{
++                JoinPathsError, chdir, home_dir, join_paths, temp_dir,
+             };
+         }
+     }
+--- a/library/std/src/sys/random/mod.rs
++++ b/library/std/src/sys/random/mod.rs
+@@ -98,6 +98,7 @@
+         target_os = "xous",
+         target_os = "vexos",
+         target_os = "l4re",
++        target_os = "kolibrios",
+     ) => {
+         // FIXME: finally remove std support for wasm32-unknown-unknown
+         // FIXME: add random data generation to xous
+@@ -115,6 +116,7 @@
+     target_os = "xous",
+     target_os = "vexos",
+     target_os = "l4re",
++        target_os = "kolibrios",
+ )))]
+ pub fn hashmap_random_keys() -> (u64, u64) {
+     let mut buf = [0; 16];
+--- a/library/std/src/sys/stdio/unsupported.rs
++++ b/library/std/src/sys/stdio/unsupported.rs
+@@ -63,11 +63,17 @@
+ impl io::Write for Stdout {
+     #[inline]
+     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
++        #[cfg(target_os = "kolibrios")]
++        for &byte in buf {
++            unsafe { crate::sys::pal::kolibrios::__rust_kos_debug(byte) };
++        }
+         Ok(buf.len())
+     }
+
+     #[inline]
+     fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
++        #[cfg(target_os = "kolibrios")]
++        for buf in bufs { self.write_all(buf)?; }
+         let total_len = bufs.iter().map(|b| b.len()).sum();
+         Ok(total_len)
+     }
+@@ -78,13 +84,13 @@
+     }
+
+     #[inline]
+-    fn write_all(&mut self, _buf: &[u8]) -> io::Result<()> {
+-        Ok(())
++    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
++        self.write(buf).map(|_| ())
+     }
+
+     #[inline]
+-    fn write_all_vectored(&mut self, _bufs: &mut [IoSlice<'_>]) -> io::Result<()> {
+-        Ok(())
++    fn write_all_vectored(&mut self, bufs: &mut [IoSlice<'_>]) -> io::Result<()> {
++        self.write_vectored(bufs).map(|_| ())
+     }
+
+     // Keep the default write_fmt so the `fmt::Arguments` are still evaluated.
+--- a/library/std/src/sys/thread_local/mod.rs
++++ b/library/std/src/sys/thread_local/mod.rs
+@@ -40,6 +40,7 @@
+         target_os = "zkvm",
+         target_os = "trusty",
+         target_os = "vexos",
++        target_os = "kolibrios",
+     ) => {
+         mod no_threads;
+         pub use no_threads::{EagerStorage, LazyStorage, thread_local_inner};
+@@ -119,6 +120,7 @@
+             target_os = "zkvm",
+             target_os = "trusty",
+             target_os = "vexos",
++        target_os = "kolibrios",
+         ) => {
+             pub(crate) fn enable() {
+                 // FIXME: Right now there is no concept of "thread exit" on
+--- a/library/std/src/sys/time/mod.rs
++++ b/library/std/src/sys/time/mod.rs
+@@ -17,6 +17,15 @@
+     any(target_os = "hermit", target_os = "teeos", target_family = "unix", target_os = "wasi") => {
+         mod unix;
+         use unix as imp;
++    }
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        #[expect(unused)]
++        mod unsupported;
++        mod imp {
++            pub use super::kolibrios::Instant;
++            pub use super::unsupported::{SystemTime, UNIX_EPOCH};
++        }
+     }
+     target_os = "vexos" => {
+         mod vexos;
+--- a/library/std/src/sys/args/mod.rs
++++ b/library/std/src/sys/args/mod.rs
+@@ -6,6 +6,7 @@
+     all(target_family = "unix", not(any(target_os = "espidf", target_os = "vita"))),
+     target_family = "windows",
+     target_os = "hermit",
++    target_os = "kolibrios",
+     target_os = "motor",
+     target_os = "uefi",
+     target_os = "wasi",
+@@ -35,6 +36,10 @@
+     all(target_vendor = "fortanix", target_env = "sgx") => {
+         mod sgx;
+         pub use sgx::*;
++    }
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        pub use kolibrios::*;
+     }
+     target_os = "motor" => {
+         mod motor;
+--- a/library/std/src/sys/pal/unsupported/common.rs
++++ b/library/std/src/sys/pal/unsupported/common.rs
+@@ -2,7 +2,11 @@
+
+ // SAFETY: must be called only once during runtime initialization.
+ // NOTE: this is not guaranteed to run, for example when Rust code is called externally.
+-pub unsafe fn init(_argc: isize, _argv: *const *const u8, _sigpipe: u8) {}
++pub unsafe fn init(_argc: isize, _argv: *const *const u8, _sigpipe: u8) {
++    #[cfg(target_os = "kolibrios")]
++    // SAFETY: the KolibriOS startup calls main with C ABI argv.
++    unsafe { crate::sys::args::init(_argc, _argv) };
++}
+
+ // SAFETY: must be called only once during runtime cleanup.
+ // NOTE: this is not guaranteed to run, for example when the program aborts.

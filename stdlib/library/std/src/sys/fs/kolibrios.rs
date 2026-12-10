@@ -1,0 +1,551 @@
+use crate::ffi::OsString;
+use crate::sync::Arc;
+use crate::fmt;
+use crate::fs::TryLockError;
+use crate::io::{self, BorrowedCursor, IoSlice, IoSliceMut, SeekFrom};
+use crate::path::{Path, PathBuf};
+pub use crate::sys::fs::common::{Dir, ExtraHomeDirs, ExtraMediaDirs};
+use crate::sys::time::SystemTime;
+use crate::sys::unsupported;
+
+use crate::{ffi::CString, sync::Mutex};
+
+pub struct File {
+    path: CString,
+    position: Mutex<u64>,
+    size_at_open: u64,
+    writable: bool,
+    readable: bool,
+}
+
+#[repr(C)]
+struct Request {
+    operation: u32,
+    offset: u32,
+    reserved: u32,
+    size: u32,
+    data: *const u8,
+    encoding: u32,
+    path: *const u8,
+}
+
+// The pointer must be writable for read/metadata, readable for write,
+// and valid for the ABI-selected length. The syscall completes synchronously.
+unsafe fn request(op: u32, offset: u32, data: *const u8, len: u32, path: &CString) -> (u32, usize) {
+    let packet = Request {
+        operation: op, offset, reserved: if op == 1 { 2 } else { 0 }, size: len, data, encoding: 3,
+        path: path.as_ptr().cast(),
+    };
+    let code: u32;
+    let count: u32;
+    unsafe {
+        core::arch::asm!(
+            "int 0x40",
+            inlateout("eax") 80u32 => code,
+            inlateout("ebx") &raw const packet as u32 => count,
+            options(nostack)
+        );
+    }
+    (code, count as usize)
+}
+
+fn fs_error(code: u32) -> io::Error {
+    use io::ErrorKind::*;
+    io::Error::from(match code {
+        2 => Unsupported,
+        5 => NotFound,
+        8 => StorageFull,
+        10 => PermissionDenied,
+        _ => Other,
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct FileAttr {
+    attributes: u32,
+    size: u64,
+}
+
+const DIR_HEADER: usize = 32;
+const DIR_STRIDE: usize = 560;
+const DIR_PAGE: usize = 8;
+
+pub struct ReadDir {
+    root: Arc<PathBuf>,
+    path: CString,
+    page: Box<[u8; DIR_HEADER + DIR_PAGE * DIR_STRIDE]>,
+    offset: u32,
+    cursor: usize,
+    count: usize,
+    eof: bool,
+}
+
+pub struct DirEntry {
+    root: Arc<PathBuf>,
+    name: OsString,
+    attr: FileAttr,
+}
+
+#[derive(Clone, Debug)]
+pub struct OpenOptions { read: bool, write: bool, append: bool, truncate: bool, create: bool, create_new: bool }
+
+#[derive(Copy, Clone, Debug, Default)]
+pub struct FileTimes {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilePermissions(bool);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct FileType(u32);
+
+#[derive(Debug)]
+pub struct DirBuilder {}
+
+// Dummy Drops so that `needs_drop::<std::fs::File>()` etc. is true independent of platform,
+// avoiding a portability hazard.
+// The types not listed here are pure data and don’t implement Drop even when real.
+impl Drop for File {
+    fn drop(&mut self) {}
+}
+impl FileAttr {
+    fn parse(record: &[u8]) -> Self {
+        Self {
+            attributes: u32::from_le_bytes(record[..4].try_into().unwrap()),
+            size: u64::from_le_bytes(record[32..40].try_into().unwrap()),
+        }
+    }
+
+    pub fn size(&self) -> u64 { self.size }
+    pub fn perm(&self) -> FilePermissions { FilePermissions(self.attributes & 1 != 0) }
+    pub fn file_type(&self) -> FileType { FileType(self.attributes & 0x58) }
+    // KolibriOS provides wall-clock fields without a timezone. Do not invent
+    // UTC timestamps or a value for synthetic device and volume entries.
+    pub fn modified(&self) -> io::Result<SystemTime> { unsupported() }
+    pub fn accessed(&self) -> io::Result<SystemTime> { unsupported() }
+    pub fn created(&self) -> io::Result<SystemTime> { unsupported() }
+}
+
+impl FilePermissions {
+    pub fn readonly(&self) -> bool { self.0 }
+    pub fn set_readonly(&mut self, readonly: bool) { self.0 = readonly; }
+}
+
+impl FileTimes {
+    pub fn set_accessed(&mut self, _t: SystemTime) {}
+    pub fn set_modified(&mut self, _t: SystemTime) {}
+}
+
+impl FileType {
+    pub fn is_dir(&self) -> bool { self.0 & 0x10 != 0 && !self.is_symlink() }
+    pub fn is_file(&self) -> bool { self.0 == 0 }
+    pub fn is_symlink(&self) -> bool { self.0 & 0x40 != 0 }
+}
+
+impl ReadDir {
+    pub fn dir(&self) -> io::Result<Dir> { unsupported() }
+
+    fn refill(&mut self) -> io::Result<()> {
+        self.page.fill(0);
+        let (code, count) = unsafe {
+            request(1, self.offset, self.page.as_mut_ptr(), DIR_PAGE as u32, &self.path)
+        };
+        if code != 0 && code != 6 { return Err(fs_error(code)); }
+        let version = u32::from_le_bytes(self.page[..4].try_into().unwrap());
+        let header_count = u32::from_le_bytes(self.page[4..8].try_into().unwrap());
+        if version != 1 || count > DIR_PAGE || header_count != count as u32 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.offset = self.offset.checked_add(count as u32).ok_or(io::ErrorKind::InvalidData)?;
+        self.cursor = 0;
+        self.count = count;
+        self.eof = code == 6 || count < DIR_PAGE;
+        Ok(())
+    }
+}
+
+impl fmt::Debug for ReadDir {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReadDir").field("path", &self.root).finish_non_exhaustive()
+    }
+}
+
+impl Iterator for ReadDir {
+    type Item = io::Result<DirEntry>;
+
+    fn next(&mut self) -> Option<io::Result<DirEntry>> {
+        loop {
+            if self.cursor == self.count {
+                if self.eof { return None; }
+                if let Err(e) = self.refill() {
+                    self.eof = true;
+                    return Some(Err(e));
+                }
+                if self.count == 0 { return None; }
+            }
+            let start = DIR_HEADER + self.cursor * DIR_STRIDE;
+            self.cursor += 1;
+            let record = &self.page[start..start + DIR_STRIDE];
+            let attr = FileAttr::parse(record);
+            if attr.attributes & 8 != 0 { continue; }
+            // The legacy CD driver can emit overlong UTF-8 for Joliet.
+            // Request UTF-16LE names and decode strictly instead.
+            let mut units = [0; 260];
+            let mut end = None;
+            for (i, pair) in record[40..].chunks_exact(2).enumerate() {
+                let unit = u16::from_le_bytes([pair[0], pair[1]]);
+                if unit == 0 { end = Some(i); break; }
+                units[i] = unit;
+            }
+            let Some(end) = end else {
+                return Some(Err(io::ErrorKind::InvalidData.into()));
+            };
+            let Ok(name) = crate::string::String::from_utf16(&units[..end]) else {
+                return Some(Err(io::ErrorKind::InvalidData.into()));
+            };
+            if matches!(name.as_str(), "." | "..") { continue; }
+            if name.is_empty() || name.contains('/') || name.contains('\\') {
+                return Some(Err(io::ErrorKind::InvalidData.into()));
+            }
+            return Some(Ok(DirEntry { root: self.root.clone(), name: name.into(), attr }));
+        }
+    }
+}
+
+impl DirEntry {
+    pub fn path(&self) -> PathBuf { self.root.join(&self.name) }
+    pub fn file_name(&self) -> OsString { self.name.clone() }
+    pub fn metadata(&self) -> io::Result<FileAttr> { Ok(self.attr.clone()) }
+    pub fn file_type(&self) -> io::Result<FileType> { Ok(self.attr.file_type()) }
+}
+
+impl OpenOptions {
+    pub fn new() -> Self {
+        Self { read: false, write: false, append: false, truncate: false, create: false, create_new: false }
+    }
+    pub fn read(&mut self, value: bool) { self.read = value; }
+    pub fn write(&mut self, value: bool) { self.write = value; }
+    pub fn append(&mut self, value: bool) { self.append = value; }
+    pub fn truncate(&mut self, value: bool) { self.truncate = value; }
+    pub fn create(&mut self, value: bool) { self.create = value; }
+    pub fn create_new(&mut self, value: bool) { self.create_new = value; }
+}
+
+impl File {
+    pub fn open(path: &Path, opts: &OpenOptions) -> io::Result<File> {
+        let read_only = opts.read && !opts.write && !opts.append && !opts.truncate
+            && !opts.create && !opts.create_new;
+        let create_truncate = opts.write && !opts.append && opts.truncate
+            && opts.create && !opts.create_new;
+        if !read_only && !create_truncate { return unsupported(); }
+        if create_truncate && opts.read {
+            workspace_output(path)?;
+        }
+        let path = absolute_path(path)?;
+        if create_truncate {
+            let empty = [0u8; 1];
+            let (code, written) = unsafe { request(2, 0, empty.as_ptr(), 0, &path) };
+            if code != 0 { return Err(fs_error(code)); }
+            if written != 0 { return Err(io::ErrorKind::InvalidData.into()); }
+            return Ok(Self { path, position: Mutex::new(0), size_at_open: 0, writable: true, readable: opts.read });
+        }
+        // BDFE (40-byte header + up to 520-byte volume label).
+        let mut info = [0; 560];
+        let (code, _) = unsafe { request(5, 0, info.as_mut_ptr(), 0, &path) };
+        if code != 0 { return Err(fs_error(code)); }
+        let attributes = u32::from_le_bytes(info[0..4].try_into().unwrap());
+        if attributes & 0x18 != 0 { return Err(io::ErrorKind::IsADirectory.into()); }
+        let size_at_open = u64::from_le_bytes(info[32..40].try_into().unwrap());
+        Ok(Self { path, position: Mutex::new(0), size_at_open, writable: false, readable: true })
+    }
+
+    pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.readable { return Err(io::ErrorKind::PermissionDenied.into()); }
+        if buf.is_empty() { return Ok(0); }
+        let mut pos = self.position.lock().map_err(|_| io::ErrorKind::Other)?;
+        let offset = u32::try_from(*pos).map_err(|_| io::ErrorKind::Unsupported)?;
+        let len = (u64::from(u32::MAX) + 1 - u64::from(offset))
+            .min(buf.len() as u64).min(u64::from(u32::MAX)) as usize;
+        let (code, read) = unsafe { request(0, offset, buf.as_mut_ptr(), len as u32, &self.path) };
+        if code != 0 && code != 6 { return Err(fs_error(code)); }
+        if read > len { return Err(io::ErrorKind::InvalidData.into()); }
+        *pos += read as u64;
+        Ok(read)
+    }
+
+    pub fn read_buf(&self, mut cursor: BorrowedCursor<'_, u8>) -> io::Result<()> {
+        let mut scratch = [0u8; 1024];
+        let capacity = cursor.capacity().min(scratch.len());
+        let read = self.read(&mut scratch[..capacity])?;
+        cursor.append(&scratch[..read]);
+        Ok(())
+    }
+
+    pub fn read_vectored(&self, bufs: &mut [IoSliceMut<'_>]) -> io::Result<usize> {
+        match bufs.iter_mut().find(|buf| !buf.is_empty()) {
+            Some(buf) => self.read(buf),
+            None => Ok(0),
+        }
+    }
+
+    pub fn size(&self) -> Option<io::Result<u64>> { (!self.writable).then_some(Ok(self.size_at_open)) }
+    pub fn tell(&self) -> io::Result<u64> {
+        self.position.lock().map(|pos| *pos).map_err(|_| io::ErrorKind::Other.into())
+    }
+    pub fn is_read_vectored(&self) -> bool { false }
+    pub fn is_write_vectored(&self) -> bool { false }
+    pub fn file_attr(&self) -> io::Result<FileAttr> {
+        query_attr(&self.path)
+    }
+
+    pub fn fsync(&self) -> io::Result<()> {
+        unsupported()
+    }
+
+    pub fn datasync(&self) -> io::Result<()> {
+        unsupported()
+    }
+
+    pub fn lock(&self) -> io::Result<()> {
+        unsupported()
+    }
+
+    pub fn lock_shared(&self) -> io::Result<()> {
+        unsupported()
+    }
+
+    pub fn try_lock(&self) -> Result<(), TryLockError> {
+        Err(TryLockError::Error(crate::sys::unsupported_err()))
+    }
+
+    pub fn try_lock_shared(&self) -> Result<(), TryLockError> {
+        Err(TryLockError::Error(crate::sys::unsupported_err()))
+    }
+
+    pub fn unlock(&self) -> io::Result<()> {
+        unsupported()
+    }
+
+    pub fn truncate(&self, _size: u64) -> io::Result<()> {
+        unsupported()
+    }
+
+    pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
+        if !self.writable { return Err(io::ErrorKind::PermissionDenied.into()); }
+        if buf.is_empty() { return Ok(0); }
+        let mut pos = self.position.lock().map_err(|_| io::ErrorKind::Other)?;
+        let offset = u32::try_from(*pos).map_err(|_| io::ErrorKind::Unsupported)?;
+        let len = (u64::from(u32::MAX) - u64::from(offset)).min(buf.len() as u64) as u32;
+        if len == 0 { return Err(io::ErrorKind::Unsupported.into()); }
+        let (code, written) = unsafe { request(3, offset, buf.as_ptr(), len, &self.path) };
+        if written > len as usize { return Err(io::ErrorKind::InvalidData.into()); }
+        *pos += written as u64;
+        match code {
+            0 => Ok(written),
+            8 if written != 0 => Ok(written),
+            _ => Err(fs_error(code)),
+        }
+    }
+
+    pub fn write_vectored(&self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
+        match bufs.iter().find(|buf| !buf.is_empty()) {
+            Some(buf) => self.write(buf),
+            None => self.write(&[]),
+        }
+    }
+
+    pub fn flush(&self) -> io::Result<()> {
+        // No userspace buffer; this is not a guarantee of persistence.
+        Ok(())
+    }
+
+    pub fn seek(&self, how: SeekFrom) -> io::Result<u64> {
+        let mut pos = self.position.lock().map_err(|_| io::ErrorKind::Other)?;
+        let offset = match how {
+            SeekFrom::Start(offset) => Some(offset),
+            SeekFrom::Current(delta) => pos.checked_add_signed(delta),
+            SeekFrom::End(delta) => query_attr(&self.path)?.size().checked_add_signed(delta),
+        };
+        let offset = offset.filter(|offset| *offset <= u64::from(u32::MAX))
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        *pos = offset;
+        Ok(offset)
+    }
+
+    pub fn duplicate(&self) -> io::Result<File> {
+        unsupported()
+    }
+
+    pub fn set_permissions(&self, _perm: FilePermissions) -> io::Result<()> {
+        unsupported()
+    }
+
+    pub fn set_times(&self, _times: FileTimes) -> io::Result<()> {
+        unsupported()
+    }
+}
+
+impl DirBuilder {
+    pub fn new() -> DirBuilder {
+        DirBuilder {}
+    }
+
+    pub fn mkdir(&self, p: &Path) -> io::Result<()> {
+        workspace_output(p)?;
+        let path = absolute_path(p)?;
+        match query_attr(&path) {
+            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        // KolibriOS mkdir is idempotent. Only allow this prototype in the
+        // disposable compiler RAM disk; not an atomic create guarantee.
+        let (code, _) = unsafe { request(9, 0, crate::ptr::null(), 0, &path) };
+        if code == 0 { Ok(()) } else { Err(fs_error(code)) }
+    }
+}
+
+impl fmt::Debug for File {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("File").field("path", &self.path).finish_non_exhaustive()
+    }
+}
+
+fn absolute_path(path: &Path) -> io::Result<CString> {
+    let path = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    // Current-directory and handle-preserving semantics are not implemented.
+    if !path.starts_with('/') { return Err(io::ErrorKind::InvalidInput.into()); }
+    CString::new(path).map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+pub fn readdir(p: &Path) -> io::Result<ReadDir> {
+    let path = absolute_path(p)?;
+    let mut dir = ReadDir {
+        root: Arc::new(p.to_path_buf()), path, page: Box::new([0; DIR_HEADER + DIR_PAGE * DIR_STRIDE]),
+        offset: 0, cursor: 0, count: 0, eof: false,
+    };
+    dir.refill()?;
+    Ok(dir)
+}
+
+pub fn unlink(p: &Path) -> io::Result<()> {
+    workspace_output(p)?;
+    let path = absolute_path(p)?;
+    if query_attr(&path)?.file_type().is_dir() {
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
+    let (code, _) = unsafe { request(8, 0, crate::ptr::null(), 0, &path) };
+    if code == 0 { Ok(()) } else { Err(fs_error(code)) }
+}
+
+fn workspace_output(path: &Path) -> io::Result<&str> {
+    let path = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    let relative = path.strip_prefix("/tmp0/1/").ok_or(io::ErrorKind::Unsupported)?;
+    if relative.is_empty() || relative.split('/').any(|p| p.is_empty() || matches!(p, "." | "..")) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(relative)
+}
+
+pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
+    workspace_output(old)?;
+    let relative = workspace_output(new)?;
+    let old = absolute_path(old)?;
+    let new_path = absolute_path(new)?;
+    // The verified native operation is rename to a new name, not replace.
+    match query_attr(&new_path) {
+        Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let partition_absolute = CString::new(crate::format!("/{relative}"))
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    let (code, _) = unsafe { request(10, 0, partition_absolute.as_ptr().cast(), 0, &old) };
+    if code == 0 { Ok(()) } else { Err(fs_error(code)) }
+}
+
+pub fn rename_noreplace(_old: &Path, _new: &Path) -> io::Result<()> {
+    unsupported()
+}
+
+pub fn set_perm(_p: &Path, _perm: FilePermissions) -> io::Result<()> {
+    unsupported()
+}
+
+pub fn set_perm_nofollow(_p: &Path, _perm: FilePermissions) -> io::Result<()> {
+    unsupported()
+}
+
+pub fn set_times(_p: &Path, _times: FileTimes) -> io::Result<()> {
+    unsupported()
+}
+
+pub fn set_times_nofollow(_p: &Path, _times: FileTimes) -> io::Result<()> {
+    unsupported()
+}
+
+pub fn rmdir(p: &Path) -> io::Result<()> {
+    workspace_output(p)?;
+    let path = absolute_path(p)?;
+    if !query_attr(&path)?.file_type().is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    // KolibriOS rejects deletion of nonempty directories at the syscall.
+    let (code, _) = unsafe { request(8, 0, crate::ptr::null(), 0, &path) };
+    if code == 0 { Ok(()) } else { Err(fs_error(code)) }
+}
+
+pub fn remove_dir_all(_path: &Path) -> io::Result<()> {
+    unsupported()
+}
+
+pub fn exists(path: &Path) -> io::Result<bool> {
+    match stat(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn readlink(_p: &Path) -> io::Result<PathBuf> {
+    unsupported()
+}
+
+pub fn symlink(_original: &Path, _link: &Path) -> io::Result<()> {
+    unsupported()
+}
+
+pub fn link(_src: &Path, _dst: &Path) -> io::Result<()> {
+    unsupported()
+}
+
+pub fn stat(p: &Path) -> io::Result<FileAttr> {
+    let path = absolute_path(p)?;
+    query_attr(&path)
+}
+
+fn query_attr(path: &CString) -> io::Result<FileAttr> {
+    let mut record = [0; DIR_STRIDE];
+    let (code, _) = unsafe { request(5, 0, record.as_mut_ptr(), 0, path) };
+    if code == 0 { Ok(FileAttr::parse(&record)) } else { Err(fs_error(code)) }
+}
+
+pub fn lstat(_p: &Path) -> io::Result<FileAttr> {
+    unsupported()
+}
+
+pub fn canonicalize(_p: &Path) -> io::Result<PathBuf> {
+    unsupported()
+}
+
+pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
+    // Limit this subset to a fresh destination on the compiler's RAM scratch
+    // volume. Do not truncate a pre-existing path or a FAT alias.
+    workspace_output(from)?;
+    workspace_output(to)?;
+    if exists(to)? {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let mut input = crate::fs::File::open(from)?;
+    let mut output = crate::fs::File::create(to)?;
+    io::copy(&mut input, &mut output)
+}

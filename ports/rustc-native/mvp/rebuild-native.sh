@@ -16,11 +16,7 @@ ENV
 test "$("$RUSTC" -vV|sed -n 's/^commit-hash: //p')" = 3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1
 mkdir "$D/upstream-rust" "$D/rust-src"
 curl -fLsS --retry 2 --max-time 180 https://codeload.github.com/rust-lang/rust/tar.gz/3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1 |tar -xz --strip-components=1 -C "$D/upstream-rust"
-patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-mvp-source.patch"
-patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-archive.patch"
-patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-kosld.patch"
-# The host programs and native compiler share the KolibriOS std startup.
-cp -R "$P/../../cross-std/overlay/library/." "$D/upstream-rust/library/"
+bash "$P/prepare-rust-source.sh" "$D/upstream-rust"
 cp "$D/driver-platform.rs" "$D/upstream-rust/compiler/rustc/src/kolibrios.rs"
 cp "$D/driver-entry.s" "$D/upstream-rust/compiler/rustc/src/driver-entry.s"
 # The GitHub archive omits this submodule. The rust-src component from

@@ -1,7 +1,7 @@
 # Native Rust for KolibriOS
 
 The native kit runs pinned upstream Rust and LLVM/LLD inside KolibriOS.
-It builds regular Rust programs against the shared experimental `std`.
+It builds regular Rust programs against the [shared experimental `std`](../../stdlib/).
 The compiler starts as `RUSTC.KEX`; keep `RUSTC.BIN` and `KOSLD.KEX` alongside it.
 
 - [Build the native compiler and linker from source](mvp/).
