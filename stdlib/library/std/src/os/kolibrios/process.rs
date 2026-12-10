@@ -290,7 +290,11 @@ fn finished(child: u32) -> bool {
 }
 
 pub(crate) fn sleep_tick() {
-    unsafe { __rust_kos_process_call(5, 1, 0, 0, 0); }
+    sleep_ticks(1);
+}
+
+pub(crate) fn sleep_ticks(ticks: u32) {
+    unsafe { __rust_kos_process_call(5, ticks, 0, 0, 0); }
 }
 
 fn missing_status() -> io::Error {

@@ -48,7 +48,10 @@ compiler locates target libraries next to its executable in `SYSROOT`
 (or in `lib/rustlib` above a standard `bin` installation). An explicit
 `--sysroot` still overrides that default. The compiler requires a fresh output on the guest RAM disk, an explicit linker
 path and script, and a cooperative success report from that linker.
-An unrelated process exit is not treated as success. The linker handles
+The compiler starts the matched KOSLD with ordinary std Command and
+checks the actual exit status. Rebuild compiler and linker together:
+older linkers do not understand the quoted job argument or retry a busy
+status mailbox. An unrelated process exit is not treated as success. The linker handles
 a bounded subset of GNU LLD arguments for i386 and validates the KEX
 before the compiler moves it to the final name. Native rustc gets its command
 line through the same KolibriOS startup and standard-library argument parser

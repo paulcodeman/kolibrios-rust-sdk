@@ -232,8 +232,37 @@ static int link_job(StringRef params) {
   return 0;
 }
 
-// Optional, cooperative status for the native build driver. Terminating a
-// KolibriOS process does not itself make its return code available to a caller.
+// Rust's Command quotes its argument. Preserve the legacy unquoted job path
+// too, and accept exactly one quoted argument without a shell.
+static int link_command(llvm::StringRef command) {
+  if (!command.starts_with("\""))
+    return link_job(command);
+  if (!command.consume_front("\"") || !command.consume_back("\"") ||
+      command.contains('"') || command.contains('\\'))
+    return fail("KOSLD: EXPECT ONE QUOTED JOB PATH");
+  const auto job = command.str();
+  return link_job(job);
+}
+
+static bool report_status(uint32_t parent, int result) {
+  const uint32_t packet[] = {0x5354534Bu, static_cast<uint32_t>(result)};
+  for (unsigned attempt = 0; attempt < 200; ++attempt) {
+    unsigned call = 60;
+    asm volatile("int $0x40" : "+a"(call)
+                 : "b"(2), "c"(parent), "d"(packet), "S"(sizeof packet)
+                 : "memory", "cc");
+    if (call == 0)
+      return true;
+    if (call != 2 && call != 3)
+      return false;
+    // Command can snapshot the mailbox before the child exits. Retry a
+    // locked or full inbox rather than losing the only exit report.
+    call = 5;
+    asm volatile("int $0x40" : "+a"(call) : "b"(1) : "memory", "cc");
+  }
+  return false;
+}
+
 extern "C" int check_data(const char *params) {
   StringRef command = params ? StringRef(params) : StringRef();
   uint32_t parent = 0;
@@ -243,18 +272,11 @@ extern "C" int check_data(const char *params) {
       return fail("KOSLD: INVALID STATUS PARENT");
     command = command.drop_front(9);
   }
-  int result = link_job(command);
-  if (parent) {
-    const uint32_t packet[] = {0x5354534Bu, static_cast<uint32_t>(result)};
-    unsigned call = 60;
-    asm volatile("int $0x40" : "+a"(call)
-                 : "b"(2), "c"(parent), "d"(packet), "S"(sizeof packet)
-                 : "memory", "cc");
-    if (call) {
-      llvm::errs() << "KOSLD: STATUS UNDELIVERED\n";
-      if (!result)
-        result = 1;
-    }
+  int result = link_command(command);
+  if (parent && !report_status(parent, result)) {
+    llvm::errs() << "KOSLD: STATUS UNDELIVERED\n";
+    if (!result)
+      result = 1;
   }
   return result;
 }

@@ -77,13 +77,13 @@
  pub mod metadata;
 --- a/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
 +++ b/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,120 @@
 +//! Bridge for an explicit KOSLD.KEX, not a generic process status API.
 +use std::fs;
 +use std::io::{self, ErrorKind};
-+use std::os::kolibrios::process::run_status_kex;
 +use std::path::Path;
-+use std::process::{ExitStatus, Output};
++use std::process::{Command as StdCommand, Output};
++use std::time::{Duration, Instant};
 +
 +use super::command::Command;
 +
@@ -107,13 +107,22 @@
 +    }
 +}
 +
-+fn run_child(linker: &Path, job: &Path) -> io::Result<()> {
++fn run_child(linker: &Path, job: &Path) -> io::Result<Output> {
 +    let response = format!("@{}", path(job)?);
-+    match run_status_kex(path(linker)?, &response)? {
-+        0 => Ok(()),
-+        status => Err(io::Error::other(format!(
-+            "KOSLD link failed ({status}); see board diagnostics"
-+        ))),
++    let start = Instant::now();
++    let mut child = StdCommand::new(path(linker)?).arg(response).spawn()?;
++    loop {
++        if let Some(status) = child.try_wait()? {
++            return if status.success() {
++                Ok(Output { status, stdout: Vec::new(), stderr: Vec::new() })
++            } else {
++                Err(io::Error::other(format!("KOSLD link failed ({status}); see board diagnostics")))
++            };
++        }
++        if start.elapsed() >= Duration::from_secs(120) {
++            return Err(io::Error::new(ErrorKind::TimedOut, "KOSLD did not exit within 120 seconds"));
++        }
++        std::thread::sleep(Duration::from_millis(10));
 +    }
 +}
 +
@@ -177,26 +186,15 @@
 +    fs::write(&job, contents)?;
 +    let linked = run_child(executable, &job);
 +    if linked.as_ref().is_err_and(|e| e.kind() == ErrorKind::TimedOut) {
-+        return linked.map(|()| unreachable!());
++        return linked;
 +    }
 +    let _ = fs::remove_file(&job);
-+    if let Err(e) = linked {
++    let linked = linked.inspect_err(|_| {
 +        let _ = fs::remove_file(&staged);
-+        return Err(e);
-+    }
++    })?;
 +    if let Err(e) = fs::rename(&staged, output) {
 +        let _ = fs::remove_file(&staged);
 +        return Err(e);
 +    }
-+    Ok(Output { status: ExitStatus::default(), stdout: Vec::new(), stderr: Vec::new() })
++    Ok(linked)
 +}
---- a/compiler/rustc_codegen_ssa/src/lib.rs
-+++ b/compiler/rustc_codegen_ssa/src/lib.rs
-@@ -1,6 +1,7 @@
- // tidy-alphabetical-start
- #![feature(deref_patterns)]
- #![feature(file_buffered)]
-+#![cfg_attr(target_os = "kolibrios", feature(kolibrios_process))]
- #![feature(negative_impls)]
- #![feature(option_into_flat_iter)]
- #![feature(trait_alias)]

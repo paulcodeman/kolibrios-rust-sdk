@@ -48,3 +48,6 @@ output pipe. Cooperative operations reserve the SDK's single process IPC
 inbox. For live pipes the child must be built with the matching stdlib;
 arbitrary KEX programs and legacy one-shot status senders do not implement
 this contract. This is not yet a Cargo port.
+
+KolibriOS also provides standard `std::thread::sleep`, rounded up to
+the scheduler's centisecond ticks. This does not enable thread creation.

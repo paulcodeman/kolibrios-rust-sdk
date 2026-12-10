@@ -493,3 +493,21 @@
 +        }
 +        #[cfg(not(target_os = "kolibrios"))]
          panic!("time not implemented on this platform")
+--- a/library/std/src/sys/thread/mod.rs
++++ b/library/std/src/sys/thread/mod.rs
+@@ -126,6 +126,15 @@
+         mod unsupported;
+         pub use unsupported::{current_os_id, set_name};
+     }
++    target_os = "kolibrios" => {
++        mod kolibrios;
++        pub use kolibrios::sleep;
++        #[expect(dead_code)]
++        mod unsupported;
++        pub use unsupported::{
++            DEFAULT_MIN_STACK_SIZE, Thread, available_parallelism, current_os_id, set_name, yield_now,
++        };
++    }
+     _ => {
+         mod unsupported;
+         pub use unsupported::{
