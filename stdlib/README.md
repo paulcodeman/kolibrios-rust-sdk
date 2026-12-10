@@ -54,3 +54,12 @@ this contract. This is not yet a Cargo port.
 
 KolibriOS also provides standard `std::thread::sleep`, rounded up to
 the scheduler's centisecond ticks. This does not enable thread creation.
+
+Canonical paths are obtained from actual directory entries for enumerable
+mounts. Case-folded lookup is conservative: it also checks the filesystem's
+lookup of the requested spelling. Unknown device aliases, unenumerated
+short-name aliases, and symbolic-link traversal are not synthesized.
+
+Relative writes and permission changes are supported inside the RAM
+scratch volume. Rename and copy require a new destination; there is still
+no atomic create-new or replacement guarantee.

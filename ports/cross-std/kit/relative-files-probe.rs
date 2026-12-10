@@ -15,6 +15,30 @@ fn main() -> io::Result<()> {
     let nested = Path::new("данные/имя файла.txt");
     assert!(nested.metadata()?.is_file());
     assert_eq!(fs::read(nested)?, b"nested UTF-8");
+    let canonical_dir = fs::canonicalize(".")?;
+    assert_eq!(canonical_dir, Path::new("/hd0/1/PROJECT/work dir"));
+    let canonical_file = fs::canonicalize("./input.txt")?;
+    assert_eq!(canonical_file, canonical_dir.join("INPUT.TXT"));
+    assert_eq!(fs::read(&canonical_file)?, b"working directory");
+    assert_eq!(fs::canonicalize("INPUT.TXT")?, canonical_file);
+    assert_eq!(fs::canonicalize("данные/.././input.txt")?, canonical_file);
+    assert_eq!(fs::canonicalize(nested)?, canonical_dir.join(nested));
+    assert_eq!(fs::canonicalize("данные/../..")?, Path::new("/hd0/1/PROJECT"));
+    assert_eq!(fs::canonicalize("/")?, Path::new("/"));
+    assert_eq!(fs::canonicalize("/hd0/1")?, Path::new("/hd0/1"));
+    assert_eq!(
+        fs::canonicalize("missing/../input.txt").unwrap_err().kind(),
+        io::ErrorKind::NotFound,
+    );
+    for path in ["input.txt/..", "input.txt/.", "input.txt/"] {
+        assert_eq!(fs::canonicalize(path).unwrap_err().kind(), io::ErrorKind::NotADirectory);
+    }
+    assert_eq!(fs::canonicalize("x\0y").unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    let st = fs::symlink_metadata("./input.txt")?;
+    assert!(st.file_type().is_file());
+    assert_eq!(st.len(), b"working directory".len() as u64);
+    assert!(fs::symlink_metadata("данные")?.is_dir());
+    assert_eq!(env::current_dir()?, cwd);
     let listing = fs::read_dir("данные")?;
     let mut old = fs::File::open("input.txt")?;
     assert_eq!(fs::metadata("").unwrap_err().kind(), io::ErrorKind::InvalidInput);

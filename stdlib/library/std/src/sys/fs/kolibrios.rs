@@ -241,10 +241,13 @@ impl File {
         let create_truncate = opts.write && !opts.append && opts.truncate
             && opts.create && !opts.create_new;
         if !read_only && !create_truncate { return unsupported(); }
-        if create_truncate && opts.read {
-            workspace_output(path)?;
-        }
-        let path = if read_only { read_path(path)? } else { absolute_path(path)? };
+        let path = if read_only {
+            read_path(path)?
+        } else if opts.read || !path.is_absolute() {
+            absolute_path(&workspace_path(path)?)?
+        } else {
+            absolute_path(path)?
+        };
         if create_truncate {
             let empty = [0u8; 1];
             let (code, written) = unsafe { request(2, 0, empty.as_ptr(), 0, &path) };
@@ -379,8 +382,10 @@ impl File {
         unsupported()
     }
 
-    pub fn set_permissions(&self, _perm: FilePermissions) -> io::Result<()> {
-        unsupported()
+    pub fn set_permissions(&self, perm: FilePermissions) -> io::Result<()> {
+        let path = self.path.to_str().map_err(|_| io::ErrorKind::InvalidInput)?;
+        workspace_output(Path::new(path))?;
+        set_workspace_perm(&self.path, perm)
     }
 
     pub fn set_times(&self, times: FileTimes) -> io::Result<()> {
@@ -394,8 +399,7 @@ impl DirBuilder {
     }
 
     pub fn mkdir(&self, p: &Path) -> io::Result<()> {
-        workspace_output(p)?;
-        let path = absolute_path(p)?;
+        let path = absolute_path(&workspace_path(p)?)?;
         match query_attr(&path) {
             Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -438,13 +442,18 @@ pub fn readdir(p: &Path) -> io::Result<ReadDir> {
 }
 
 pub fn unlink(p: &Path) -> io::Result<()> {
-    workspace_output(p)?;
-    let path = absolute_path(p)?;
+    let path = absolute_path(&workspace_path(p)?)?;
     if query_attr(&path)?.file_type().is_dir() {
         return Err(io::ErrorKind::IsADirectory.into());
     }
     let (code, _) = unsafe { request(8, 0, crate::ptr::null(), 0, &path) };
     if code == 0 { Ok(()) } else { Err(fs_error(code)) }
+}
+
+fn workspace_path(path: &Path) -> io::Result<crate::borrow::Cow<'_, Path>> {
+    let path = crate::sys::paths::kolibri_absolute_path(path)?;
+    workspace_output(&path)?;
+    Ok(path)
 }
 
 fn workspace_output(path: &Path) -> io::Result<&str> {
@@ -457,10 +466,10 @@ fn workspace_output(path: &Path) -> io::Result<&str> {
 }
 
 pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
-    workspace_output(old)?;
-    let relative = workspace_output(new)?;
-    let old = absolute_path(old)?;
-    let new_path = absolute_path(new)?;
+    let old = absolute_path(&workspace_path(old)?)?;
+    let new = crate::sys::paths::kolibri_absolute_path(new)?;
+    let relative = workspace_output(&new)?;
+    let new_path = absolute_path(&new)?;
     // The verified native operation is rename to a new name, not replace.
     match query_attr(&new_path) {
         Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
@@ -477,12 +486,28 @@ pub fn rename_noreplace(_old: &Path, _new: &Path) -> io::Result<()> {
     unsupported()
 }
 
-pub fn set_perm(_p: &Path, _perm: FilePermissions) -> io::Result<()> {
-    unsupported()
+pub fn set_perm(p: &Path, perm: FilePermissions) -> io::Result<()> {
+    set_workspace_perm(&absolute_path(&workspace_path(p)?)?, perm)
 }
 
-pub fn set_perm_nofollow(_p: &Path, _perm: FilePermissions) -> io::Result<()> {
-    unsupported()
+pub fn set_perm_nofollow(p: &Path, perm: FilePermissions) -> io::Result<()> {
+    // Symlink permission changes aren't supported. This path is restricted
+    // to the scratch volume; check the metadata before updating attributes.
+    set_perm(p, perm)
+}
+
+fn set_workspace_perm(path: &CString, perm: FilePermissions) -> io::Result<()> {
+    let mut record = query_record(path)?;
+    if record[0] & 0x48 != 0 {
+        return unsupported();
+    }
+    let previous = record[0];
+    record[0] = (previous & !1) | u8::from(perm.readonly());
+    if record[0] == previous {
+        return Ok(());
+    }
+    let (code, _) = unsafe { request(6, 0, record.as_ptr(), 0, path) };
+    if code == 0 { Ok(()) } else { Err(fs_error(code)) }
 }
 
 pub fn set_times(p: &Path, times: FileTimes) -> io::Result<()> {
@@ -528,8 +553,7 @@ pub fn set_times_nofollow(_p: &Path, _times: FileTimes) -> io::Result<()> {
 }
 
 pub fn rmdir(p: &Path) -> io::Result<()> {
-    workspace_output(p)?;
-    let path = absolute_path(p)?;
+    let path = absolute_path(&workspace_path(p)?)?;
     if !query_attr(&path)?.file_type().is_dir() {
         return Err(io::ErrorKind::NotADirectory.into());
     }
@@ -577,23 +601,107 @@ fn query_record(path: &CString) -> io::Result<[u8; DIR_STRIDE]> {
     if code == 0 { Ok(record) } else { Err(fs_error(code)) }
 }
 
-pub fn lstat(_p: &Path) -> io::Result<FileAttr> {
+// Use the kernel's directory entries rather than assuming a filesystem's
+// case-folding rules or discarding ".." before checking preceding components.
+fn named_entry(parent: &Path, name: &crate::ffi::OsStr) -> io::Result<DirEntry> {
+    let name = name.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut folded = None;
+    let mut ambiguous = false;
+    for entry in readdir(parent)? {
+        let entry = entry?;
+        if entry.name == name {
+            return Ok(entry);
+        }
+        if entry.name.to_str().is_some_and(|s| s.eq_ignore_ascii_case(name)) {
+            ambiguous |= folded.is_some();
+            folded = Some(entry);
+        }
+    }
+
+    // Only accept a case-folded spelling if the filesystem itself accepts
+    // the requested name and returns the same metadata. A DOS short alias
+    // with an unrelated spelling or an ambiguous folded name stays unsupported.
+    let actual = stat(&parent.join(name))?;
+    if let Some(entry) = folded
+        && !ambiguous
+        && !entry.attr.file_type().is_symlink()
+        && !actual.file_type().is_symlink()
+        && entry.attr.attributes == actual.attributes
+        && entry.attr.size == actual.size
+        && entry.attr.times == actual.times
+    {
+        return Ok(entry);
+    }
     unsupported()
 }
 
-pub fn canonicalize(_p: &Path) -> io::Result<PathBuf> {
-    unsupported()
+fn directory(path: &Path, attr: Option<&FileAttr>) -> io::Result<()> {
+    match attr {
+        Some(attr) if attr.file_type().is_symlink() => unsupported(),
+        Some(attr) if attr.file_type().is_dir() => Ok(()),
+        // A virtual device node can be enumerable even when its
+        // synthetic metadata has no directory bit.
+        Some(_) if path.components().count() > 2 => Err(io::ErrorKind::NotADirectory.into()),
+        _ => readdir(path).map(|_| ()),
+    }
+}
+
+fn resolve_existing(path: &Path, allow_final_symlink: bool) -> io::Result<(PathBuf, Option<FileAttr>)> {
+    use crate::path::Component;
+
+    let source = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    let must_be_dir = source.ends_with('/') || source.ends_with("/.");
+    let input = crate::sys::paths::kolibri_absolute_path(path)?;
+    let mut output = PathBuf::from("/");
+    let mut attr = None;
+    for component in input.components() {
+        match component {
+            Component::RootDir => {}
+            Component::CurDir => directory(&output, attr.as_ref())?,
+            Component::ParentDir => {
+                directory(&output, attr.as_ref())?;
+                output.pop();
+                attr = None;
+            }
+            Component::Normal(name) => {
+                directory(&output, attr.as_ref())?;
+                let entry = named_entry(&output, name)?;
+                output.push(entry.name);
+                attr = Some(entry.attr);
+            }
+            Component::Prefix(_) => return unsupported(),
+        }
+    }
+    if must_be_dir {
+        directory(&output, attr.as_ref())?;
+    }
+    if !allow_final_symlink && attr.as_ref().is_some_and(|a| a.file_type().is_symlink()) {
+        return unsupported();
+    }
+    Ok((output, attr))
+}
+
+pub fn lstat(p: &Path) -> io::Result<FileAttr> {
+    let (path, attr) = resolve_existing(p, true)?;
+    match attr {
+        Some(attr) => Ok(attr),
+        None => stat(&path),
+    }
+}
+
+pub fn canonicalize(p: &Path) -> io::Result<PathBuf> {
+    resolve_existing(p, false).map(|(path, _)| path)
 }
 
 pub fn copy(from: &Path, to: &Path) -> io::Result<u64> {
     // Limit this subset to a fresh destination on the compiler's RAM scratch
     // volume. Do not truncate a pre-existing path or a FAT alias.
-    workspace_output(from)?;
-    workspace_output(to)?;
-    if exists(to)? {
+    let from = workspace_path(from)?;
+    let to = workspace_path(to)?;
+    if exists(&to)? {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
-    let mut input = crate::fs::File::open(from)?;
-    let mut output = crate::fs::File::create(to)?;
+    let mut input = crate::fs::File::open(&from)?;
+    let mut output = crate::fs::File::create(&to)?;
     io::copy(&mut input, &mut output)
 }
