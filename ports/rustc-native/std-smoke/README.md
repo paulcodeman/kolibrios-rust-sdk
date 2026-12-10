@@ -5,6 +5,8 @@ The standard library and startup support are built on Linux once. The sample
 Rust source itself is compiled, linked and run **inside stock KolibriOS**.
 For ordinary Cargo builds on Linux, use the separate [cross-build guide](../../cross-std/).
 
+For an unchanged two-crate example, see [native minigrep](../minigrep/).
+
 ## Prepare the guest files on Linux
 
 Complete the [native compiler bootstrap](../mvp/) first. Use the same pinned
