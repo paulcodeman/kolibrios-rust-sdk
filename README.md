@@ -14,6 +14,8 @@ that every syscall or application works correctly.
 - [Makefile.toml](Makefile.toml) — cargo-make build and binary-export tasks.
 - [test/](test/) — additional experimental source snippets.
 
+To build an ordinary Cargo app on Linux, see [experimental KolibriOS std](ports/cross-std/).
+
 ## Build
 
 ```sh
