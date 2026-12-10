@@ -17,6 +17,7 @@ test "$("$RUSTC" -vV|sed -n 's/^commit-hash: //p')" = 3ef0c22cdb86ac42dc6b8f0f1e
 mkdir "$D/upstream-rust" "$D/rust-src"
 curl -fLsS --retry 2 --max-time 180 https://codeload.github.com/rust-lang/rust/tar.gz/3ef0c22cdb86ac42dc6b8f0f1ec36857daa6f2a1 |tar -xz --strip-components=1 -C "$D/upstream-rust"
 patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-mvp-source.patch"
+patch -d "$D/upstream-rust" -p1 --batch <"$P/rust-native-archive.patch"
 # The GitHub archive omits this submodule. The rust-src component from
 # the already revision-checked nightly includes the matching sources.
 backtrace_src="$T/lib/rustlib/src/rust/library/backtrace"

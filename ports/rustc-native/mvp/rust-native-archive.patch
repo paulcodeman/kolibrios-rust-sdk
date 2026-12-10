@@ -1,0 +1,59 @@
+--- a/compiler/rustc_codegen_ssa/src/back/archive.rs
++++ b/compiler/rustc_codegen_ssa/src/back/archive.rs
+@@ -700,8 +700,20 @@
+                 io_error_context("couldn't create a directory for the temp file", err)
+             })?;
+         let archive_tmpfile_path = archive_tmpdir.path().join("tmp.a");
++        #[cfg(not(target_os = "kolibrios"))]
+         let archive_tmpfile = File::create_new(&archive_tmpfile_path)
+             .map_err(|err| io_error_context("couldn't create the temp file", err))?;
++        #[cfg(target_os = "kolibrios")]
++        let archive_tmpfile = {
++            // The KolibriOS port supports truncating creation, but lacks
++            // verified atomic create_new. Limit this exception to tmp.a in
++            // our freshly allocated compiler scratch directory.
++            if fs::exists(&archive_tmpfile_path)? {
++                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
++            }
++            File::create(&archive_tmpfile_path)
++                .map_err(|err| io_error_context("couldn't create the temp file", err))?
++        };
+ 
+         let mut archive_tmpfile = BufWriter::new(archive_tmpfile);
+         write_archive_to_stream(
+@@ -722,9 +734,15 @@
+ 
+         fs::rename(archive_tmpfile_path, output)
+             .map_err(|err| io_error_context("failed to rename archive file", err))?;
++        #[cfg(not(target_os = "kolibrios"))]
+         archive_tmpdir
+             .close()
+             .map_err(|err| io_error_context("failed to remove temporary directory", err))?;
++        // The archive was moved out. Nonrecursive removal is sufficient;
++        // never recursively delete an unexpected file in the scratch directory.
++        #[cfg(target_os = "kolibrios")]
++        fs::remove_dir(archive_tmpdir.keep())
++            .map_err(|err| io_error_context("failed to remove empty temporary directory", err))?;
+ 
+         Ok(any_entries)
+     }
+--- a/library/std/src/sys/fs/kolibrios.rs
++++ b/library/std/src/sys/fs/kolibrios.rs
+@@ -483,8 +483,15 @@
+     unsupported()
+ }
+ 
+-pub fn rmdir(_p: &Path) -> io::Result<()> {
+-    unsupported()
++pub fn rmdir(p: &Path) -> io::Result<()> {
++    workspace_output(p)?;
++    let path = absolute_path(p)?;
++    if !query_attr(&path)?.file_type().is_dir() {
++        return Err(io::ErrorKind::NotADirectory.into());
++    }
++    // KolibriOS rejects deletion of nonempty directories at the syscall.
++    let (code, _) = unsafe { request(8, 0, crate::ptr::null(), 0, &path) };
++    if code == 0 { Ok(()) } else { Err(fs_error(code)) }
+ }
+ 
+ pub fn remove_dir_all(_path: &Path) -> io::Result<()> {

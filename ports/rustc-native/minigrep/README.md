@@ -40,5 +40,6 @@ launcher refuses to reuse intermediate output.
 
 The test uses unoptimized, single-codegen-unit objects and separate Rust
 metadata rather than native `.rlib` creation. It is not a native Cargo
-distribution or a complete `std` port. For ordinary Cargo projects built
+distribution or a complete `std` port. The separate [rlib fixture](../rlib/)
+checks native archive creation. For ordinary Cargo projects built
 on Linux, see [cross-builds with experimental std](../../cross-std/).
