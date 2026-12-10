@@ -226,18 +226,43 @@
  #[cfg(target_os = "macos")]
 --- a/library/std/src/sys/process/unsupported.rs
 +++ b/library/std/src/sys/process/unsupported.rs
-@@ -7,6 +7,10 @@
- use crate::sys::fs::File;
+@@ -8,6 +8,10 @@
  use crate::sys::unsupported;
  use crate::{fmt, io};
-+
+
 +#[cfg(target_os = "kolibrios")]
 +#[path = "kolibrios_output.rs"]
 +mod kolibrios_output;
-
++
  ////////////////////////////////////////////////////////////////////////////////
  // Command
-@@ -106,8 +110,16 @@
+ ////////////////////////////////////////////////////////////////////////////////
+@@ -32,6 +36,9 @@
+     ParentStderr,
+     #[allow(dead_code)] // This variant exists only for the Debug impl
+     InheritFile(File),
++    #[cfg(target_os = "kolibrios")]
++    #[allow(dead_code)] // Holds ownership, but redirecting an existing pipe is unsupported.
++    ChildOutput(ChildPipe),
+ }
+
+ impl Command {
+@@ -99,19 +106,43 @@
+
+     pub fn spawn(
+         &mut self,
+-        _default: Stdio,
++        default: Stdio,
+         _needs_stdin: bool,
+     ) -> io::Result<(Process, StdioPipes)> {
+-        unsupported()
++        #[cfg(target_os = "kolibrios")]
++        { kolibrios_output::spawn(self, default) }
++        #[cfg(not(target_os = "kolibrios"))]
++        {
++            let _ = default;
++            unsupported()
++        }
      }
  }
 
@@ -256,7 +281,21 @@
  }
 
  impl From<ChildPipe> for Stdio {
-@@ -199,54 +211,90 @@
+     fn from(pipe: ChildPipe) -> Stdio {
++        #[cfg(target_os = "kolibrios")]
++        { Stdio::ChildOutput(pipe) }
++        #[cfg(not(target_os = "kolibrios"))]
++        pipe.diverge()
++    }
++}
++
++#[cfg(target_os = "kolibrios")]
++impl From<crate::sys::pipe::Pipe> for Stdio {
++    fn from(pipe: crate::sys::pipe::Pipe) -> Stdio {
+         pipe.diverge()
+     }
+ }
+@@ -199,54 +230,90 @@
  }
 
  #[derive(PartialEq, Eq, Clone, Copy, Debug, Default)]
@@ -284,16 +323,13 @@
  impl fmt::Display for ExitStatus {
      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 -        write!(f, "<dummy exit status>")
--    }
--}
--
 +        #[cfg(target_os = "kolibrios")]
 +        { write!(f, "exit status: {}", self.0) }
 +        #[cfg(not(target_os = "kolibrios"))]
 +        { write!(f, "<dummy exit status>") }
-+    }
-+}
-+
+     }
+ }
+
 +#[cfg(target_os = "kolibrios")]
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +pub struct ExitStatusError(NonZero<i32>);
@@ -353,6 +389,100 @@
  impl ExitStatusError {
      pub fn code(self) -> Option<NonZero<i32>> {
          self.0
+@@ -271,8 +338,37 @@
+     }
+ }
+
++#[cfg(target_os = "kolibrios")]
++pub struct Process(crate::os::kolibrios::process::WaitHandle);
++
++#[cfg(target_os = "kolibrios")]
++impl Process {
++    pub fn id(&self) -> u32 {
++        self.0.id()
++    }
++
++    pub fn kill(&mut self) -> io::Result<()> {
++        unsupported()
++    }
++
++    pub fn wait(&mut self) -> io::Result<ExitStatus> {
++        loop {
++            if let Some(status) = self.try_wait()? {
++                return Ok(status);
++            }
++            crate::os::kolibrios::process::sleep_tick();
++        }
++    }
++
++    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
++        self.0.try_wait().map(|status| status.map(ExitStatus))
++    }
++}
++
++#[cfg(not(target_os = "kolibrios"))]
+ pub struct Process(!);
+
++#[cfg(not(target_os = "kolibrios"))]
+ impl Process {
+     pub fn id(&self) -> u32 {
+         self.0
+@@ -320,8 +416,20 @@
+     }
+ }
+
++#[cfg(target_os = "kolibrios")]
++pub use crate::os::kolibrios::process::ChildPipe;
++
++#[cfg(not(target_os = "kolibrios"))]
+ pub type ChildPipe = crate::sys::pipe::Pipe;
+
++#[cfg(target_os = "kolibrios")]
++pub fn read_output(
++    out: ChildPipe, stdout: &mut Vec<u8>, err: ChildPipe, stderr: &mut Vec<u8>,
++) -> io::Result<()> {
++    kolibrios_output::read_output(out, stdout, err, stderr)
++}
++
++#[cfg(not(target_os = "kolibrios"))]
+ pub fn read_output(
+     out: ChildPipe,
+     _stdout: &mut Vec<u8>,
+@@ -332,5 +440,8 @@
+ }
+
+ pub fn getpid() -> u32 {
++    #[cfg(target_os = "kolibrios")]
++    { crate::os::kolibrios::process::own_pid().expect("querying current PID failed") }
++    #[cfg(not(target_os = "kolibrios"))]
+     panic!("no pids on this platform")
+ }
+--- a/library/std/src/process.rs
++++ b/library/std/src/process.rs
+@@ -2475,14 +2475,23 @@
+             (None, None) => {}
+             (Some(mut out), None) => {
+                 let res = out.read_to_end(&mut stdout);
++                #[cfg(target_os = "kolibrios")]
++                res?;
++                #[cfg(not(target_os = "kolibrios"))]
+                 res.unwrap();
+             }
+             (None, Some(mut err)) => {
+                 let res = err.read_to_end(&mut stderr);
++                #[cfg(target_os = "kolibrios")]
++                res?;
++                #[cfg(not(target_os = "kolibrios"))]
+                 res.unwrap();
+             }
+             (Some(out), Some(err)) => {
+                 let res = imp::read_output(out.inner, &mut stdout, err.inner, &mut stderr);
++                #[cfg(target_os = "kolibrios")]
++                res?;
++                #[cfg(not(target_os = "kolibrios"))]
+                 res.unwrap();
+             }
+         }
 --- a/library/std/src/sys/time/unsupported.rs
 +++ b/library/std/src/sys/time/unsupported.rs
 @@ -34,2 +34,7 @@

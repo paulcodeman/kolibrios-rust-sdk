@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console, ci/kolibri-command-output, ci/kolibri-file-times, ci/kolibri-native-sysroot]
+    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console, ci/kolibri-command-output, ci/kolibri-file-times, ci/kolibri-native-sysroot, ci/kolibri-child-pipes]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
@@ -12,6 +12,7 @@ on:
       - 'crates/kolibrios-app-ui/**'
       - 'crates/kolibrios-console/**'
       - 'ports/rustc-native/release/make-qemu-fixture.py'
+      - 'ports/rustc-native/direct-link/*.rs'
       - 'ports/cross-std/**'
       - 'stdlib/**'
       - 'build.sh'
@@ -113,6 +114,10 @@ jobs:
             -o "result/CAPTURE-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/rustc-native/direct-link/command-output.rs \
             -o "result/COMMAND-$PLATFORM.KEX"
+          python unpacked/compile-kex.py ports/rustc-native/direct-link/command-spawn.rs \
+            -o "result/SPAWN-$PLATFORM.KEX"
+          python unpacked/compile-kex.py ports/rustc-native/direct-link/command-pipes.rs \
+            -o "result/PIPES-$PLATFORM.KEX"
           python unpacked/compile-kex.py ports/cross-std/kit/wall-clock-probe.rs \
             -o "result/WALL-$PLATFORM.KEX"
           for name in bf console dark fs_demo hwa tiny_wc; do
@@ -196,6 +201,10 @@ jobs:
               "downloads/cross-$platform/CAPTURE-$platform.KEX" stock.iso "proof-capture-$platform"
             KOS_KEX_CASE=command-output bash ports/cross-prebuilt/verify-kex.sh \
               "downloads/cross-$platform/COMMAND-$platform.KEX" stock.iso "proof-command-$platform"
+            KOS_KEX_CASE=command-spawn bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/SPAWN-$platform.KEX" stock.iso "proof-spawn-$platform"
+            KOS_KEX_CASE=command-pipes bash ports/cross-prebuilt/verify-kex.sh \
+              "downloads/cross-$platform/PIPES-$platform.KEX" stock.iso "proof-pipes-$platform"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

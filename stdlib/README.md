@@ -22,3 +22,29 @@ such as GUI and events.
 The port does not implement all of Rust `std` yet. For example, directory
 removal is nonrecursive and limited to the compiler's scratch volume;
 ordinary desktop file APIs are not emulated where the OS does not support them.
+
+## Cooperative child processes
+
+`std::process::Command::spawn`, `status`, and `Child::try_wait` support
+multiple cooperating Rust KEX children concurrently. Use an absolute UTF-8
+executable path. The current launch ABI has a 255-byte command-line limit
+including its status prefix; the working directory and environment cannot
+be overridden. Stdin is at EOF, and inherited stdout and stderr go to the
+ordinary KolibriOS debug stream.
+
+Request `Stdio::piped()` for stdout, stderr, or both. Each pipe provides
+ordered bytes while the child is alive and uses a 16 KiB receive window.
+`wait_with_output` drains both pipes without waiting for one to close
+first. As on other platforms, a caller using `wait` directly must drain
+large piped output or drop those handles; the child may be waiting for
+space in a pipe. A missing exit report is an error, not status 0;
+dropping a child handle does not stop the child. Piped stdin, file
+redirection, reusing a pipe as another child's stdio, and killing a child
+are unsupported.
+
+`Command::output` still uses the separate 1 MiB synchronous capture, so
+do not call it while this process has an unfinished `Child` or retained
+output pipe. Cooperative operations reserve the SDK's single process IPC
+inbox. For live pipes the child must be built with the matching stdlib;
+arbitrary KEX programs and legacy one-shot status senders do not implement
+this contract. This is not yet a Cargo port.
