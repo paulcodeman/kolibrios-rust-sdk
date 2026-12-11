@@ -28,7 +28,9 @@ fn main() {
     const OUTPUT: &str = "/tmp0/1/BADLINK.KEX";
     assert!(!Path::new(OUTPUT).exists());
     fs::write(SOURCE, "fn main() {}\n").unwrap();
-    let link = Command::new(RUSTC).args([
+    // The guest loader caps the outer command at 255 bytes. Rustc argfiles
+    // use one literal argument per line, not GNU linker response quoting.
+    let args = [
         "-Zunstable-options", "-Zcodegen-backend=llvm",
         "--target", "/hd0/1/i686-unknown-kolibrios.json",
         "--sysroot", "/hd0/1/SYSROOT", "--edition=2024",
@@ -37,7 +39,10 @@ fn main() {
         "-Clinker=/hd0/1/KOSLD.KEX", "-Clink-arg=-T/hd0/1/RUSTAPP.LD",
         "-Clink-arg=/hd0/1/ENTRY.O", "-Clink-arg=/hd0/1/ABSENT-LINK-INPUT.o",
         SOURCE, "-o", OUTPUT,
-    ]).output().unwrap();
+    ];
+    const ARGFILE: &str = "/tmp0/1/LINKERR.ARG";
+    fs::write(ARGFILE, args.join("\n")).unwrap();
+    let link = Command::new(RUSTC).arg(format!("@{ARGFILE}")).output().unwrap();
     assert_eq!(link.status.code(), Some(1));
     assert!(link.stdout.is_empty());
     let diagnostic = String::from_utf8_lossy(&link.stderr);
