@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the pinned libc source with a KolibriOS primitive C-type platform entry.
+# Install the pinned libc source with the KolibriOS ABI for the native compiler.
 set -euo pipefail
 if (( $# < 2 || $# > 3 )); then
     echo "Usage: $0 PINNED-RUST-SOURCE-ROOT NEW-DEPENDENCY-DIR [LOCAL-CRATE]" >&2

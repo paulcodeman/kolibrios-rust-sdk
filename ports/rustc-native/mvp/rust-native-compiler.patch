@@ -79,22 +79,6 @@
          fn get_enzyme_path(sysroot: &Sysroot) -> Result<PathBuf, EnzymeLibraryError> {
              let llvm_version_major = llvm::LLVMRustVersionMajor();
              let mut searched = Vec::new();
---- a/compiler/rustc_codegen_llvm/src/llvm/mod.rs
-+++ b/compiler/rustc_codegen_llvm/src/llvm/mod.rs
-@@ -399,7 +399,13 @@
-         } else {
-             let err = CStr::from_ptr(cstr).to_bytes();
-             let err = String::from_utf8_lossy(err).to_string();
-+            #[cfg(not(target_os = "kolibrios"))]
-             libc::free(cstr as *mut _);
-+            #[cfg(target_os = "kolibrios")]
-+            {
-+                unsafe extern "C" { fn free(p: *mut std::ffi::c_void); }
-+                free(cstr.cast_mut().cast());
-+            }
-             Some(err)
-         }
-     }
 --- a/compiler/rustc_codegen_llvm/src/llvm/offload_ffi.rs
 +++ b/compiler/rustc_codegen_llvm/src/llvm/offload_ffi.rs
 @@ -17,6 +17,7 @@
