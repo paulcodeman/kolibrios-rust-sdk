@@ -2,7 +2,7 @@ name: KolibriOS native compiler bundle
 on:
   push:
     tags: ['v*-alpha.*']
-    branches: [ci/kolibri-scratch-cleanup, ci/kolibri-cooperative-kosld, ci/kolibri-rustc-link-output]
+    branches: [ci/kolibri-scratch-cleanup, ci/kolibri-cooperative-kosld, ci/kolibri-rustc-link-output, ci/kolibri-shared-gnu-escape]
   workflow_dispatch:
     inputs:
       version:

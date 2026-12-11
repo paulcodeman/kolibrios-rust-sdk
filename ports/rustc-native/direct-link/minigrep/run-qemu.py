@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
 if mode == "driver-cli":
     assert outcome == b'GOOD', f"driver CLI assertions failed: {outcome!r}"
     assert result.returncode and lib.returncode, "CLI probes must not produce build artifacts"
-    print("GUEST DRIVER CLI: PASS (status, streams, help, sysroot, raw Unicode and actual LLD diagnostic)")
+    print("GUEST DRIVER CLI: PASS (status, streams, help, sysroot, raw Unicode, quoted link inputs and actual LLD diagnostic)")
     sys.exit(0)
 
 crop=out/'board.png'

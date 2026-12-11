@@ -1,6 +1,8 @@
+diff --git a/compiler/rustc_codegen_ssa/src/back/link.rs b/compiler/rustc_codegen_ssa/src/back/link.rs
+index 1ce6421..75a05e2 100644
 --- a/compiler/rustc_codegen_ssa/src/back/link.rs
 +++ b/compiler/rustc_codegen_ssa/src/back/link.rs
-@@ -2139,6 +2139,13 @@
+@@ -2139,6 +2139,15 @@ fn exec_linker(
      flavor: LinkerFlavor,
      tmpdir: &Path,
  ) -> io::Result<Output> {
@@ -9,14 +11,42 @@
 +        if !matches!(flavor, LinkerFlavor::Gnu(Cc::No, Lld::Yes)) {
 +            return Err(io::Error::new(io::ErrorKind::InvalidInput, "KOSLD requires ld.lld flavor"));
 +        }
-+        return super::kolibri_link::run(cmd, out_filename, tmpdir);
++        return super::kolibri_link::run(cmd, out_filename, tmpdir, |arg| {
++            Escape { arg, is_like_msvc: false, escape_gnu_quotes: true }.to_string()
++        });
 +    }
      // When attempting to spawn the linker we run a risk of blowing out the
      // size limits for spawning a new process with respect to the arguments
      // we pass on the command line.
+@@ -2175,6 +2184,7 @@ fn exec_linker(
+                 // С/С++ compilers use Posix-style escaping (except clang-cl, which we do not use).
+                 is_like_msvc: sess.target.is_like_msvc
+                     || (cfg!(windows) && flavor.uses_lld() && !flavor.uses_cc()),
++                escape_gnu_quotes: flavor.uses_lld() && !flavor.uses_cc(),
+             }
+             .to_string(),
+         );
+@@ -2248,6 +2258,7 @@ fn exec_linker(
+     struct Escape<'a> {
+         arg: &'a str,
+         is_like_msvc: bool,
++        escape_gnu_quotes: bool,
+     }
+ 
+     impl<'a> fmt::Display for Escape<'a> {
+@@ -2282,6 +2293,7 @@ fn exec_linker(
+                 for c in self.arg.chars() {
+                     match c {
+                         '\\' | ' ' => write!(f, "\\{c}")?,
++                        '\'' | '"' if self.escape_gnu_quotes => write!(f, "\\{c}")?,
+                         c => write!(f, "{c}")?,
+                     }
+                 }
+diff --git a/compiler/rustc_codegen_ssa/src/back/mod.rs b/compiler/rustc_codegen_ssa/src/back/mod.rs
+index 5d7c318..a557bf5 100644
 --- a/compiler/rustc_codegen_ssa/src/back/mod.rs
 +++ b/compiler/rustc_codegen_ssa/src/back/mod.rs
-@@ -6,6 +6,8 @@
+@@ -6,6 +6,8 @@ pub mod apple;
  pub mod archive;
  pub(crate) mod command;
  pub mod link;
@@ -25,9 +55,12 @@
  pub(crate) mod linker;
  pub mod lto;
  pub mod metadata;
---- a/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
+diff --git a/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs b/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
+new file mode 100644
+index 0000000..189fac5
+--- /dev/null
 +++ b/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,100 @@
 +//! Bridge for an explicit KOSLD.KEX, not a generic process status API.
 +use std::fs;
 +use std::io::{self, ErrorKind};
@@ -56,23 +89,12 @@
 +    }
 +}
 +
-+// GNU LLD interprets whitespace and quotes; escape those and backslashes
-+// so the linker receives each UTF-8 argument exactly as rustc constructed it.
-+fn push_gnu_arg(out: &mut String, arg: &str) -> io::Result<()> {
-+    if arg.is_empty() || arg.bytes().any(|b| b < 32 || b == 127) {
-+        return Err(invalid("KOSLD cannot encode empty or multiline arguments"));
-+    }
-+    for c in arg.chars() {
-+        if matches!(c, ' ' | '\\' | '\'' | '"') {
-+            out.push('\\');
-+        }
-+        out.push(c);
-+    }
-+    out.push('\n');
-+    Ok(())
-+}
-+
-+pub(super) fn run(cmd: &Command, output: &Path, tmpdir: &Path) -> io::Result<Output> {
++pub(super) fn run(
++    cmd: &Command,
++    output: &Path,
++    tmpdir: &Path,
++    escape: impl Fn(&str) -> String,
++) -> io::Result<Output> {
 +    let built = cmd.command();
 +    let executable = Path::new(built.get_program());
 +    if !executable
@@ -94,21 +116,28 @@
 +    check_absent(&job)?;
 +    check_absent(&staged)?;
 +    let mut contents = String::new();
++    let mut push = |arg: &str| {
++        contents.push_str(&escape(arg));
++        contents.push('\n');
++    };
 +    let mut args = cmd.get_args().iter();
 +    let mut outputs = 0;
 +
 +    while let Some(arg) = args.next() {
 +        let arg = arg.to_str().ok_or_else(|| invalid("KOSLD requires UTF-8 arguments"))?;
++        if arg.is_empty() || arg.bytes().any(|b| b < 32 || b == 127) {
++            return Err(invalid("KOSLD cannot encode empty or multiline arguments"));
++        }
 +        if arg == "-o" {
 +            if args.next().is_none_or(|p| Path::new(p) != output) {
 +                return Err(invalid("unexpected -o target in KOSLD command"));
 +            }
 +            outputs += 1;
-+            push_gnu_arg(&mut contents, "-o")?;
-+            push_gnu_arg(&mut contents, path(&staged)?)?;
++            push("-o");
++            push(path(&staged)?);
 +            continue;
 +        }
-+        push_gnu_arg(&mut contents, arg)?;
++        push(arg);
 +    }
 +    if outputs != 1 || contents.len() > 16 * 1024 {
 +        return Err(invalid("KOSLD link job must have one output and fit in 16 KiB"));

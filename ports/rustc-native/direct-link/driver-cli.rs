@@ -26,27 +26,39 @@ fn main() {
     assert!(String::from_utf8(root.stdout).unwrap().trim().eq_ignore_ascii_case("/hd0/1/SYSROOT"));
     const SOURCE: &str = "/tmp0/1/diag O'Brien.rs";
     const OUTPUT: &str = "/tmp0/1/BADLINK.KEX";
+    const LINKED: &str = "/tmp0/1/QUOTED.KEX";
+    const ENTRY: &str = "-Clink-arg=/tmp0/1/Entry O'Brien.o";
+    const MISSING: &str = "-Clink-arg=/hd0/1/Absent O'Brien.o";
     assert!(!Path::new(OUTPUT).exists());
     fs::write(SOURCE, "fn main() {}\n").unwrap();
     // The guest loader caps the outer command at 255 bytes. Rustc argfiles
     // use one literal argument per line, not GNU linker response quoting.
-    let args = [
+    fs::copy("/hd0/1/ENTRY.O", "/tmp0/1/Entry O'Brien.o").unwrap();
+    let mut args = vec![
         "-Zunstable-options", "-Zcodegen-backend=llvm",
         "--target", "/hd0/1/i686-unknown-kolibrios.json",
         "--sysroot", "/hd0/1/SYSROOT", "--edition=2024",
         "--crate-name", "link_diagnostic", "-Copt-level=1", "-Ccodegen-units=1",
         "-Clto=off", "-Cembed-bitcode=no", "--emit=link", "-Clinker-flavor=ld.lld",
         "-Clinker=/hd0/1/KOSLD.KEX", "-Clink-arg=-T/hd0/1/RUSTAPP.LD",
-        "-Clink-arg=/hd0/1/ENTRY.O", "-Clink-arg=/hd0/1/ABSENT-LINK-INPUT.o",
-        SOURCE, "-o", OUTPUT,
+        ENTRY, SOURCE, "-o", LINKED,
     ];
     const ARGFILE: &str = "/tmp0/1/LINKERR.ARG";
+    fs::write(ARGFILE, args.join("\n")).unwrap();
+    let linked = Command::new(RUSTC).arg(format!("@{ARGFILE}")).output().unwrap();
+    assert_eq!(linked.status.code(), Some(0), "{linked:?}");
+    assert!(linked.stdout.is_empty() && linked.stderr.is_empty());
+    assert!(fs::read(LINKED).unwrap().starts_with(b"MENUET01"));
+    assert_eq!(Command::new(LINKED).output().unwrap().status.code(), Some(0));
+
+    *args.last_mut().unwrap() = OUTPUT;
+    args.push(MISSING);
     fs::write(ARGFILE, args.join("\n")).unwrap();
     let link = Command::new(RUSTC).arg(format!("@{ARGFILE}")).output().unwrap();
     assert_eq!(link.status.code(), Some(1));
     assert!(link.stdout.is_empty());
     let diagnostic = String::from_utf8_lossy(&link.stderr);
-    assert!(diagnostic.contains("cannot open /hd0/1/ABSENT-LINK-INPUT.o"), "{diagnostic}");
+    assert!(diagnostic.contains("cannot open /hd0/1/Absent O'Brien.o"), "{diagnostic}");
     assert!(diagnostic.contains("KOSLD: LINK FAILED"), "{diagnostic}");
     assert!(!Path::new(OUTPUT).exists());
     println!("UPSTREAM DRIVER CLI: PASS");
