@@ -2,7 +2,7 @@ name: KolibriOS native compiler bundle
 on:
   push:
     tags: ['v*-alpha.*']
-    branches: [ci/kolibri-scratch-cleanup]
+    branches: [ci/kolibri-scratch-cleanup, ci/kolibri-cooperative-kosld]
   workflow_dispatch:
     inputs:
       version:
@@ -62,9 +62,13 @@ jobs:
           mkdir result
           python3 ports/rustc-native/release/package.py minigrep-runtime/product notices             "$RELEASE_VERSION" "$GITHUB_SHA" result/kolibrios-rust-native-i686.zip
           (cd result && sha256sum kolibrios-rust-native-i686.zip > SHA256SUMS)
-      - name: Verify the exact ZIP in stock KolibriOS
+      - name: Verify the packaged standalone linker in stock KolibriOS
         run: |
           curl -fLsS --retry 3 --max-time 180 https://builds.kolibrios.org/en_US/data/data/kolibri.iso -o stock.iso
+          source "$HOME/.cargo/env"
+          bash ports/rustc-native/linker/verify-stock.sh result/kolibrios-rust-native-i686.zip stock.iso qemu-proof-kosld
+      - name: Verify the exact ZIP in stock KolibriOS
+        run: |
           source "$HOME/.cargo/env"
           KOS_VERIFY_DRIVER_CLI=1 bash ports/rustc-native/release/verify-archive.sh result/kolibrios-rust-native-i686.zip stock.iso qemu-proof
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -75,5 +79,7 @@ jobs:
         if: always()
         with:
           name: native-qemu-proof
-          path: qemu-proof/
+          path: |
+            qemu-proof/
+            qemu-proof-kosld/
           if-no-files-found: ignore

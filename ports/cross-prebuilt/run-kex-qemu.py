@@ -12,6 +12,7 @@ fixture, start, app, out = map(Path, sys.argv[1:])
 t = fixture / "qemu/usr/bin"
 case = os.environ.get("KOS_KEX_CASE", "hello")
 guest_name, expect = {
+    "native-kosld": ("HELLO.KEX", "KOSLD STOCK: PASS"),
     "hello": ("HELLO.KEX", "CROSS KOLIBRI STD: PASS"),
     "root-build": ("HELLO.KEX", "KOLIBRI ROOT BUILD: PASS"),
     "csv-app": ("HELLO.KEX", "UPSTREAM CSV GUEST: PASS"),
@@ -68,6 +69,10 @@ with tempfile.TemporaryDirectory() as tmp:
         stream = d / "stream.bin"
         stream.write_bytes(bytes((i * 13 + (i >> 7)) & 255 for i in range(256 * 1024 + 17)))
         sp.run([t/"mcopy", "-i", vol, stream, "::project/work dir/stream.bin"], check=True)
+    if case == "native-kosld":
+        linker_fixture = Path(os.environ["KOS_LINKER_FIXTURE"]).resolve(strict=True)
+        for name in ("KOSLD.KEX", "KEX.LD", "obj O'Brien.o"):
+            sp.run([t/"mcopy", "-i", vol, linker_fixture/name, f"::{name}"], check=True)
     if case == "csv-app":
         csv_app = Path(os.environ["KOS_CSV_APP"]).resolve(strict=True)
         for source, target in (

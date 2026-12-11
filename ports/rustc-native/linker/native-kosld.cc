@@ -120,7 +120,7 @@ bool parseResponseJob(StringRef bytes, SmallVectorImpl<std::string> &fields) {
   return !fields[0].empty();
 }
 
-bool validateCompilerJob(ArrayRef<std::string> fields) {
+bool validateCompilerJob(ArrayRef<std::string> fields, raw_ostream &diagnostics) {
   if (fields.size() < 4 || !absolutePath(fields[0]) ||
       !StringRef(fields[0]).ends_with_insensitive(".kex"))
     return false;
@@ -153,7 +153,7 @@ bool validateCompilerJob(ArrayRef<std::string> fields) {
                a != "-O0" && a != "-O1" && a != "-O2" &&
                a != "--start-group" && a != "--end-group" && a != "--static" &&
                a != "-static" && a != "--no-undefined") {
-      llvm::errs() << "KOSLD: UNSUPPORTED ARG: " << a << '\n';
+      diagnostics << "KOSLD: UNSUPPORTED ARG: " << a << '\n';
       return false;
     }
   }
@@ -172,33 +172,33 @@ bool validKex(StringRef bytes) {
          (!args || args < mem) && (!path || path < mem);
 }
 
-int fail(const char *msg) {
-  llvm::errs() << msg << '\n';
+int fail(raw_ostream &diagnostics, const char *msg) {
+  diagnostics << msg << '\n';
   return 1;
 }
 }
 
 // The KEX entry stub passes the loader's command-line field. This tool
 // accepts a single absolute job file path rather than invoking a shell.
-static int link_job(StringRef params) {
+static int link_job(StringRef params, raw_ostream &diagnostics) {
   bool response = params.consume_front("@");
   if (!absolutePath(params))
-    return fail("KOSLD: EXPECT ABSOLUTE JOB PATH");
+    return fail(diagnostics, "KOSLD: EXPECT ABSOLUTE JOB PATH");
   SmallVector<char, 1024> job;
   if (!readJob(params.data(), job))
-    return fail("KOSLD: CANNOT READ JOB");
+    return fail(diagnostics, "KOSLD: CANNOT READ JOB");
   SmallVector<std::string, 8> paths;
   StringRef lines(job.data(), job.size());
   bool compilerJob = response || lines.consume_front("KOSLD-ARGV-1\n");
   bool parsed = response ? parseResponseJob(lines, paths)
                          : compilerJob ? parseCompilerJob(lines, paths)
                                        : parseJob(lines, paths);
-  if (!parsed || (compilerJob && !validateCompilerJob(paths)))
-    return fail("KOSLD: INVALID JOB");
+  if (!parsed || (compilerJob && !validateCompilerJob(paths, diagnostics)))
+    return fail(diagnostics, "KOSLD: INVALID JOB");
   const auto &output = paths[0];
   file_status st;
   if (status(output, st) != std::errc::no_such_file_or_directory)
-    return fail("KOSLD: OUTPUT NOT AVAILABLE");
+    return fail(diagnostics, "KOSLD: OUTPUT NOT AVAILABLE");
 
   SmallVector<const char *, 16> args = {
       "ld.lld", "-m", "elf_i386", "--oformat=binary", "-o", "-"};
@@ -211,37 +211,37 @@ static int link_job(StringRef params) {
   raw_svector_ostream out(bytes), err(diagnostic);
   auto result = lld::lldMain(args, out, err, defs);
   if (!diagnostic.empty())
-    llvm::errs() << err.str();
+    diagnostics << err.str();
   if (result.retCode || !result.canRunAgain)
-    return fail("KOSLD: LINK FAILED");
+    return fail(diagnostics, "KOSLD: LINK FAILED");
   if (!validKex(out.str()))
-    return fail("KOSLD: INVALID KEX");
+    return fail(diagnostics, "KOSLD: INVALID KEX");
 
   // This port only supports truncating creation. Recheck just before writing.
   // This is not an exclusive-create guarantee against a competing writer.
   if (status(output, st) != std::errc::no_such_file_or_directory)
-    return fail("KOSLD: OUTPUT NOT AVAILABLE");
+    return fail(diagnostics, "KOSLD: OUTPUT NOT AVAILABLE");
   int fd = -1;
   if (openFile(output, fd, CD_CreateAlways, FA_Write, OF_None, 0))
-    return fail("KOSLD: CANNOT CREATE OUTPUT");
+    return fail(diagnostics, "KOSLD: CANNOT CREATE OUTPUT");
   auto n = ::write(fd, bytes.data(), bytes.size());
   if (closeFile(fd) || n != static_cast<ssize_t>(bytes.size())) {
     remove(output, false);
-    return fail("KOSLD: OUTPUT WRITE FAILED");
+    return fail(diagnostics, "KOSLD: OUTPUT WRITE FAILED");
   }
   return 0;
 }
 
 // Rust's Command quotes its argument. Preserve the legacy unquoted job path
 // too, and accept exactly one quoted argument without a shell.
-static int link_command(llvm::StringRef command) {
+static int link_command(StringRef command, raw_ostream &diagnostics) {
   if (!command.starts_with("\""))
-    return link_job(command);
+    return link_job(command, diagnostics);
   if (!command.consume_front("\"") || !command.consume_back("\"") ||
       command.contains('"') || command.contains('\\'))
-    return fail("KOSLD: EXPECT ONE QUOTED JOB PATH");
+    return fail(diagnostics, "KOSLD: EXPECT ONE QUOTED JOB PATH");
   const auto job = command.str();
-  return link_job(job);
+  return link_job(job, diagnostics);
 }
 
 static bool report_status(uint32_t parent, int result) {
@@ -269,14 +269,26 @@ extern "C" int check_data(const char *params) {
   if (command.consume_front("--status=")) {
     if (command.size() < 10 || command[8] != ' ' ||
         command.take_front(8).getAsInteger(16, parent) || !parent)
-      return fail("KOSLD: INVALID STATUS PARENT");
+      return fail(llvm::errs(), "KOSLD: INVALID STATUS PARENT");
     command = command.drop_front(9);
   }
-  int result = link_command(command);
+  int result = link_command(command, llvm::errs());
   if (parent && !report_status(parent, result)) {
     llvm::errs() << "KOSLD: STATUS UNDELIVERED\n";
     if (!result)
       result = 1;
   }
+  return result;
+}
+
+// The cooperative entry owns argument decoding and exit reporting. Keep KEX
+// validation and LLD diagnostics common to it and the legacy manual entry.
+using EmitDiagnostic = void (*)(const char *, size_t);
+extern "C" int kosld_link_job(const char *job, EmitDiagnostic emit) {
+  SmallVector<char, 256> bytes;
+  raw_svector_ostream diagnostics(bytes);
+  const int result = job && emit ? link_job(job, diagnostics) : 1;
+  if (!bytes.empty())
+    emit(bytes.data(), bytes.size());
   return result;
 }

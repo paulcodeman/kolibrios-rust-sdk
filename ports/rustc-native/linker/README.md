@@ -48,3 +48,9 @@ report from the expected linker PID. This is not a general process API
 or a complete LLD command line, and does not add LTO or native Cargo.
 
 For the compiler-driven protocol, see [native direct linking](../direct-link/).
+
+The same binary also accepts a single job path (or `@response-file`) via
+`std::process::Command` in the matching KolibriOS SDK. When capturing output,
+linker diagnostics are on stderr and the exit status is the linker's real
+result. The existing status-only and manual job formats remain supported.
+Native rustc still stages its output and verifies the link before publication.

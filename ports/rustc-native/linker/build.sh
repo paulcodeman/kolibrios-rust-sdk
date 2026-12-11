@@ -16,10 +16,6 @@ kit=$build/llvm-build-kit
 test -s "$build/toolchain/toolchain.sh" && test -s "$kit/guest/lib/liblldELF.a"
 test -s "$kit/guest/lib/liblldCommon.a" && test -s "$kit/rust-ffi/runtime/libstdc++.a"
 source "$build/toolchain/toolchain.sh"
-toolchain=$("$RUSTC" --print sysroot)
-host=$("$RUSTC" -vV | sed -n 's/^host: //p')
-lld=$toolchain/lib/rustlib/$host/bin/rust-lld
-test -x "$lld"
 builtins=${KOS_BUILTINS_ARCHIVE:-}
 if [[ -z "$builtins" ]]; then
     builtins=$(find "$build/target-driver/i686-driver/debug/build/compiler_builtins" \
@@ -37,10 +33,21 @@ flags=(-m32 -march=i686 -fno-stack-protector -fno-pic -fno-pie -ffunction-sectio
     -DLLVM_ON_KOLIBRIOS=1)
 g++ "${flags[@]}" -c "$root/native-kosld.cc" -o "$work/kosld.o"
 as --32 "$root/start.s" -o "$work/start.o"
-"$lld" -flavor gnu -m elf_i386 -T "$build/native-gnu-cxx/link.ld" --gc-sections \
-    --oformat=binary -o "$work/kosld.raw" "$work/start.o" "$work/kosld.o" \
-    --start-group "$kit/guest/lib/"*.a "$kit/rust-ffi/runtime/libstdc++.a" \
-    "$kit/libkolibri-math.a" "$kit/libkolibri-pure-c.a" "$builtins" --end-group
+KOLIBRI_RUST_TOOLCHAIN_BIN=$(dirname -- "$RUSTC") \
+    bash "$root/../../cross-std/kit/stage-sysroot.sh" "$work/staged"
+rustlib=i686-unknown-kolibrios
+mkdir -p "$work/sysroot/lib/rustlib/$rustlib"
+ln -s -- "$work/staged/SYSROOT/LIB/RUSTLIB/$rustlib/LIB" "$work/sysroot/lib/rustlib/$rustlib/lib"
+link=(-C link-arg=--oformat=binary -C "link-arg=-T$build/native-gnu-cxx/link.ld"
+    -C "link-arg=$work/start.o" -C "link-arg=$work/kosld.o" -C link-arg=--start-group)
+for archive in "$kit/guest/lib/"*.a "$kit/rust-ffi/runtime/libstdc++.a" \
+    "$kit/libkolibri-math.a" "$kit/libkolibri-pure-c.a" "$builtins"; do
+    link+=(-C "link-arg=$archive")
+done
+link+=(-C link-arg=--end-group)
+RUSTC_BOOTSTRAP=1 "$RUSTC" -Zunstable-options \
+    --target "$work/staged/$rustlib.json" --sysroot "$work/sysroot" \
+    --edition=2024 -C opt-level=s "${link[@]}" "$root/cooperative.rs" -o "$work/kosld.raw"
 temporary=$(mktemp --tmpdir="$(dirname -- "$out")" .kex.XXXXXXXX)
 python3 "$build/pack-driver.py" "$work/kosld.raw" "$temporary"
 ln -T -- "$temporary" "$out"

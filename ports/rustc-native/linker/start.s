@@ -1,6 +1,7 @@
 .section .text.start,"ax"
 .global _start
 _start:
+ cld
  and $-16,%esp
  mov $68,%eax
  mov $11,%ebx
@@ -14,6 +15,15 @@ _start:
  add $4,%esi
  jmp 5b
 6:
+ # Select shared std only for cooperative captures/context. Keep the
+ # standalone raw path and status-only launch on the original code path.
+ mov 28,%eax
+ cmpl $0x70732d2d,(%eax)   # --sp
+ je 7f
+ cmpl $0x69702d2d,(%eax)   # --pi
+ je 7f
+ cmpl $0x61632d2d,(%eax)   # --ca
+ je 7f
  sub $12,%esp
  pushl 28
  call check_data
@@ -42,6 +52,15 @@ _start:
  sub $12,%esp
  push $0
  call exit
+ ud2
+7:
+ sub $4,%esp
+ push $main
+ pushl 28
+ pushl 32
+ call kolibri_start
+ mov $-1,%eax
+ int $0x40
  ud2
 .section .rodata.msg,"a"
 message: .asciz "KOSLD: PASS\n"
