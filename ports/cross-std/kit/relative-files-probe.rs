@@ -1,6 +1,9 @@
+#![feature(core_io_borrowed_buf, read_buf)]
+
 use std::{
     env, fs,
-    io::{self, Read},
+    io::{self, BorrowedBuf, Read, Seek, SeekFrom},
+    mem::MaybeUninit,
     path::Path,
 };
 
@@ -85,6 +88,56 @@ fn main() -> io::Result<()> {
     env::set_current_dir(cwd)?;
     assert_eq!(fs::read("input.txt")?, b"working directory");
     assert_eq!(env::current_exe()?, Path::new("/hd0/1/bin/RELATIVE.KEX"));
+    check_buffered_reads()?;
     println!("KOLIBRI WORKING DIR: PASS");
+    Ok(())
+}
+
+fn check_buffered_reads() -> io::Result<()> {
+    const LEN: usize = 256 * 1024 + 17;
+    const OFFSET: usize = 65523;
+    const BLOCK: usize = 70000;
+    let byte = |i: usize| ((i * 13 + (i >> 7)) & 255) as u8;
+    let mut file = fs::File::open("stream.bin")?;
+    file.seek(SeekFrom::Start(OFFSET as u64))?;
+
+    let mut no_space = [0u8; 0];
+    let mut empty = BorrowedBuf::from(&mut no_space[..]);
+    file.read_buf(empty.unfilled())?;
+    assert_eq!(file.stream_position()?, OFFSET as u64);
+
+    let mut storage = vec![MaybeUninit::<u8>::uninit(); BLOCK];
+    let mut buf = BorrowedBuf::from(&mut storage[..]);
+    file.read_buf(buf.unfilled())?;
+    assert_eq!(buf.filled().len(), BLOCK);
+    assert!(buf.filled().iter().copied().eq((OFFSET..OFFSET + BLOCK).map(byte)));
+    assert_eq!(file.stream_position()?, (OFFSET + BLOCK) as u64);
+
+    file.seek(SeekFrom::End(-3))?;
+    buf.clear();
+    file.read_buf(buf.unfilled())?;
+    assert!(buf.filled().iter().copied().eq((LEN - 3..LEN).map(byte)));
+    buf.clear();
+    file.read_buf(buf.unfilled())?;
+    assert!(buf.filled().is_empty());
+    assert_eq!(file.stream_position()?, LEN as u64);
+
+    file.rewind()?;
+    let mut data = vec![0x5C; 11];
+    assert_eq!(file.read_to_end(&mut data)?, LEN);
+    assert_eq!(data[..11], [0x5C; 11]);
+    assert!(data[11..].iter().copied().eq((0..LEN).map(byte)));
+
+    let scratch = "/tmp0/1/rust-read-buffer-probe.bin";
+    let mut not_readable = fs::File::create(scratch)?;
+    buf.unfilled().append(b"KEEP");
+    assert_eq!(
+        not_readable.read_buf(buf.unfilled()).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied,
+    );
+    assert_eq!(buf.filled(), b"KEEP");
+    assert_eq!(not_readable.stream_position()?, 0);
+    drop(not_readable);
+    fs::remove_file(scratch)?;
     Ok(())
 }

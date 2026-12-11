@@ -2,7 +2,7 @@ name: KolibriOS native compiler bundle
 on:
   push:
     tags: ['v*-alpha.*']
-    branches: [ci/kolibri-native-upstream-rng-v2]
+    branches: [ci/kolibri-native-buffered-read]
   workflow_dispatch:
     inputs:
       version:

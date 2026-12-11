@@ -266,13 +266,21 @@ impl File {
     }
 
     pub fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
+        // SAFETY: the initialized slice is also a valid writable byte range.
+        unsafe { self.read_bytes(buf.as_mut_ptr(), buf.len()) }
+    }
+
+    // SAFETY: ptr must be valid for writes of up to capacity bytes.
+    // Success reports the initialized prefix written by the synchronous syscall.
+    unsafe fn read_bytes(&self, ptr: *mut u8, capacity: usize) -> io::Result<usize> {
         if !self.readable { return Err(io::ErrorKind::PermissionDenied.into()); }
-        if buf.is_empty() { return Ok(0); }
+        if capacity == 0 { return Ok(0); }
         let mut pos = self.position.lock().map_err(|_| io::ErrorKind::Other)?;
         let offset = u32::try_from(*pos).map_err(|_| io::ErrorKind::Unsupported)?;
         let len = (u64::from(u32::MAX) + 1 - u64::from(offset))
-            .min(buf.len() as u64).min(u64::from(u32::MAX)) as usize;
-        let (code, read) = unsafe { request(0, offset, buf.as_mut_ptr(), len as u32, &self.path) };
+            .min(capacity as u64).min(u64::from(u32::MAX)) as usize;
+        // SAFETY: the bounded range is writable for the duration of the request.
+        let (code, read) = unsafe { request(0, offset, ptr, len as u32, &self.path) };
         if code != 0 && code != 6 { return Err(fs_error(code)); }
         if read > len { return Err(io::ErrorKind::InvalidData.into()); }
         *pos += read as u64;
@@ -280,10 +288,13 @@ impl File {
     }
 
     pub fn read_buf(&self, mut cursor: BorrowedCursor<'_, u8>) -> io::Result<()> {
-        let mut scratch = [0u8; 1024];
-        let capacity = cursor.capacity().min(scratch.len());
-        let read = self.read(&mut scratch[..capacity])?;
-        cursor.append(&scratch[..read]);
+        // SAFETY: the syscall writes only its bounded initialized prefix.
+        // MaybeUninit storage remains borrowed for the synchronous request.
+        let spare = unsafe { cursor.as_mut() };
+        let read = unsafe { self.read_bytes(spare.as_mut_ptr().cast::<u8>(), spare.len()) }?;
+        // SAFETY: read_bytes checked the count against the writable range and
+        // the successful kernel read initialized exactly those leading bytes.
+        unsafe { cursor.advance(read); }
         Ok(())
     }
 

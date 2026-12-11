@@ -436,32 +436,16 @@
  impl Mmap {
      /// # Safety
      ///
-@@ -41,6 +41,24 @@
+@@ -29,7 +29,7 @@
      }
  }
  
-+
-+#[cfg(target_os = "kolibrios")]
-+impl Mmap {
-+    pub unsafe fn map(mut file: File) -> io::Result<Self> {
-+        use std::io::Read;
-+
-+        // Native path-based FAT reads revisit file clusters for every request.
-+        // Read initialized slices directly rather than std's 1 KiB read_buf
-+        // fallback, which is much too small for a Rust metadata library.
-+        let len = usize::try_from(file.metadata()?.len()).map_err(|_| io::ErrorKind::FileTooLarge)?;
-+        let mut data = Vec::new();
-+        data.try_reserve_exact(len)?;
-+        data.resize(len, 0);
-+        file.read_exact(&mut data)?;
-+        Ok(Mmap(data))
-+    }
-+}
-+
- impl Deref for Mmap {
-     type Target = [u8];
- 
-@@ -56,13 +74,13 @@
+-#[cfg(any(miri, target_arch = "wasm32"))]
++#[cfg(any(miri, target_arch = "wasm32", target_os = "kolibrios"))]
+ impl Mmap {
+     #[inline]
+     pub unsafe fn map(mut file: File) -> io::Result<Self> {
+@@ -56,13 +56,13 @@
      }
  }
  
@@ -478,7 +462,7 @@
  impl MmapMut {
      #[inline]
      pub fn map_anon(len: usize) -> io::Result<Self> {
-@@ -82,11 +100,11 @@
+@@ -82,11 +82,11 @@
      }
  }
  

@@ -64,6 +64,9 @@ with tempfile.TemporaryDirectory() as tmp:
         for index in range(10):
             sp.run([t/"mcopy", "-i", vol, data,
                     f"::project/work dir/данные/page{index}.txt"], check=True)
+        stream = d / "stream.bin"
+        stream.write_bytes(bytes((i * 13 + (i >> 7)) & 255 for i in range(256 * 1024 + 17)))
+        sp.run([t/"mcopy", "-i", vol, stream, "::project/work dir/stream.bin"], check=True)
     sp.run([t/"mcopy", "-i", vol, app, f"::{guest_name}"], check=True)
     if case == "file-times":
         sp.run([t/"mmd", "-i", vol, "::TIMEDIR"], check=True)
