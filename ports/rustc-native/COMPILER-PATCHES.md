@@ -44,9 +44,11 @@ The opt-in capture variant keeps stdout and stderr separate and uses EOF
 for stdin. `std::process::Command::output` uses that capture path for
 cooperating SDK Rust KEX binaries specified by an absolute UTF-8 path.
 Arguments use the loader's short parameter buffer; longer rustc invocations
-can put options in a response file. Explicit environment, working directory,
-arbitrary Stdio redirection, `spawn` and `status` are not yet supported. Output is bounded; missing terminal
-reports and incomplete streams fail closed. The cross-compiler CI exercises
+can put options in a response file. Cooperating SDK Rust children support
+`Command::spawn`, `status`, explicit environment and working directory.
+That does not provide generic redirection for third-party KEX files or piped
+stdin. Output is bounded; missing terminal reports and incomplete streams
+fail closed. The cross-compiler CI exercises
 binary data larger than the IPC mailbox. The native
 `direct-link/cargo-process-probe.rs` fixture supports checking `rustc -vV`,
 a fatal CLI diagnostic, and the pinned Cargo target-info invocation. Build
