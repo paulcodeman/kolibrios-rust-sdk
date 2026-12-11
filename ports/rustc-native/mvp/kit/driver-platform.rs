@@ -27,8 +27,3 @@ pub(super) fn main() -> ExitCode {
     rustc_driver::compiler_entrypoint(&args, &mut callbacks);
     ExitCode::SUCCESS
 }
-
-#[unsafe(no_mangle)]
-unsafe fn __getrandom_v03_custom(_dest: *mut u8, _len: usize) -> Result<(), getrandom::Error> {
-    Err(getrandom::Error::UNSUPPORTED)
-}

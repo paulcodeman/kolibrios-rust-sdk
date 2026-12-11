@@ -1,17 +1,3 @@
---- a/compiler/rustc/Cargo.toml
-+++ b/compiler/rustc/Cargo.toml
-@@ -22,8 +22,10 @@
- 
- # Pin these to avoid pulling in a package with a binary blob
- # <https://github.com/rust-lang/rust/pull/136395#issuecomment-2692769062>
-+[target.'cfg(any(target_os = "wasi", target_os = "kolibrios"))'.dependencies]
-+getrandom = "=0.3.3"
-+
- [target.'cfg(target_os = "wasi")'.dependencies]
--getrandom = "=0.3.3"
- wasi = "=0.14.2"
- 
- 
 --- a/compiler/rustc/src/main.rs
 +++ b/compiler/rustc/src/main.rs
 @@ -33,6 +33,15 @@
