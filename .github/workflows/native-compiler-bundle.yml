@@ -2,7 +2,7 @@ name: KolibriOS native compiler bundle
 on:
   push:
     tags: ['v*-alpha.*']
-    branches: [ci/kolibri-native-path-join-v3]
+    branches: [ci/kolibri-native-libc-types]
   workflow_dispatch:
     inputs:
       version:
@@ -58,7 +58,7 @@ jobs:
           source "$HOME/.cargo/env"
           bash ports/rustc-native/direct-link/prepare.sh native-build/kolibri-mvp native-runtime
           bash ports/rustc-native/direct-link/minigrep/prepare.sh native-runtime minigrep-runtime
-          bash ports/rustc-native/release/collect-notices.sh native-build/upstream-rust notices
+          bash ports/rustc-native/release/collect-notices.sh native-build/upstream-rust notices native-build/native-deps/libc-0.2.191
           mkdir result
           python3 ports/rustc-native/release/package.py minigrep-runtime/product notices             "$RELEASE_VERSION" "$GITHUB_SHA" result/kolibrios-rust-native-i686.zip
           (cd result && sha256sum kolibrios-rust-native-i686.zip > SHA256SUMS)

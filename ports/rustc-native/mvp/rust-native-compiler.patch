@@ -30,179 +30,8 @@
 +fn main() -> ExitCode {
 +    kolibrios::main()
 +}
---- a/compiler/rustc_codegen_llvm/src/abi.rs
-+++ b/compiler/rustc_codegen_llvm/src/abi.rs
-@@ -1,6 +1,6 @@
- use std::cmp;
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use rustc_abi::{
-     ArmCall, BackendRepr, CanonAbi, Float, HasDataLayout, Integer, InterruptKind, Primitive, Reg,
-     RegKind, Size, X86Call,
---- a/compiler/rustc_codegen_llvm/src/allocator.rs
-+++ b/compiler/rustc_codegen_llvm/src/allocator.rs
-@@ -1,4 +1,4 @@
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use rustc_ast::expand::allocator::{
-     AllocatorMethod, AllocatorTy, NO_ALLOC_SHIM_IS_UNSTABLE, SpecialAllocatorMethod,
-     default_fn_name, global_fn_name,
---- a/compiler/rustc_codegen_llvm/src/back/lto.rs
-+++ b/compiler/rustc_codegen_llvm/src/back/lto.rs
-@@ -213,7 +213,7 @@
-     tm_factory: TargetMachineFactoryFn<LlvmCodegenBackend>,
-     modules: Vec<FatLtoInput<LlvmCodegenBackend>>,
-     mut serialized_modules: Vec<(SerializedModule<ModuleBuffer>, CString)>,
--    symbols_below_threshold: &[*const libc::c_char],
-+    symbols_below_threshold: &[*const std::ffi::c_char],
- ) -> ModuleCodegen<ModuleLlvm> {
-     let _timer = prof.generic_activity("LLVM_fat_lto_build_monolithic_module");
-     info!("going for a fat lto");
-@@ -329,7 +329,7 @@
-             llvm::LLVMRustRunRestrictionPass(
-                 llmod,
-                 symbols_below_threshold.as_ptr(),
--                symbols_below_threshold.len() as libc::size_t,
-+                symbols_below_threshold.len() as usize,
-             );
-         }
-         save_temp_bitcode(cgcx, &module, "lto.after-restriction");
-@@ -374,7 +374,7 @@
-     dcx: DiagCtxtHandle<'_>,
-     modules: Vec<ThinLtoInput<LlvmCodegenBackend>>,
-     serialized_modules: Vec<(SerializedModule<ModuleBuffer>, CString)>,
--    symbols_below_threshold: &[*const libc::c_char],
-+    symbols_below_threshold: &[*const std::ffi::c_char],
- ) -> (Vec<ThinModule<LlvmCodegenBackend>>, Vec<WorkProduct>) {
-     let _timer = prof.generic_activity("LLVM_thin_lto_global_analysis");
-     unsafe {
---- a/compiler/rustc_codegen_llvm/src/back/write.rs
-+++ b/compiler/rustc_codegen_llvm/src/back/write.rs
-@@ -4,7 +4,8 @@
- use std::sync::Arc;
- use std::{fs, ptr, slice, str};
- 
--use libc::{c_char, c_int, c_void, size_t};
-+use std::ffi::{c_char, c_int, c_void};
-+use usize as size_t;
- use rustc_codegen_ssa::back::link::ensure_removed;
- use rustc_codegen_ssa::back::write::{
-     BitcodeSection, CodegenContext, EmitObj, InlineAsmError, ModuleConfig, SharedEmitter,
---- a/compiler/rustc_codegen_llvm/src/builder.rs
-+++ b/compiler/rustc_codegen_llvm/src/builder.rs
-@@ -6,7 +6,7 @@
- pub(crate) mod autodiff;
- pub(crate) mod gpu_offload;
- 
--use libc::{c_char, c_uint};
-+use std::ffi::{c_char, c_uint};
- use rustc_abi::{self as abi, Align, CanonAbi, Float, Size, WrappingRange};
- use rustc_attr_ir::UnrollAttr;
- use rustc_codegen_ssa::MemFlags;
---- a/compiler/rustc_codegen_llvm/src/common.rs
-+++ b/compiler/rustc_codegen_llvm/src/common.rs
-@@ -2,7 +2,7 @@
- 
- use std::borrow::Borrow;
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use rustc_abi::Primitive::Pointer;
- use rustc_abi::{self as abi, ExternAbi, HasDataLayout as _};
- use rustc_ast::Mutability;
---- a/compiler/rustc_codegen_llvm/src/debuginfo/di_builder.rs
-+++ b/compiler/rustc_codegen_llvm/src/debuginfo/di_builder.rs
-@@ -1,6 +1,6 @@
- use std::ptr;
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use rustc_abi::Align;
- 
- use crate::llvm::debuginfo::DIBuilder;
---- a/compiler/rustc_codegen_llvm/src/debuginfo/dwarf_const.rs
-+++ b/compiler/rustc_codegen_llvm/src/debuginfo/dwarf_const.rs
-@@ -1,6 +1,6 @@
- //! Definitions of various DWARF-related constants.
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- 
- /// Helper macro to let us redeclare gimli's constants as our own constants
- /// with a different type, with less risk of copy-paste errors.
---- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata.rs
-+++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata.rs
-@@ -4,7 +4,7 @@
- use std::path::PathBuf;
- use std::{assert_matches, iter, ptr};
- 
--use libc::{c_longlong, c_uint};
-+use std::ffi::{c_longlong, c_uint};
- use rustc_abi::{Align, Endian, Layout, NumScalableVectors, Size};
- use rustc_ast::{IntTy, UintTy};
- use rustc_codegen_ssa::debuginfo::type_names::{VTableNameKind, cpp_like_debuginfo};
---- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/cpp_like.rs
-+++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/cpp_like.rs
-@@ -1,6 +1,6 @@
- use std::borrow::Cow;
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use rustc_abi::{Align, Endian, FieldIdx, Size, TagEncoding, VariantIdx, Variants};
- use rustc_codegen_ssa::debuginfo::type_names::compute_debuginfo_type_name;
- use rustc_codegen_ssa::debuginfo::{tag_base_type, wants_c_like_enum_debuginfo};
---- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/native.rs
-+++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata/enums/native.rs
-@@ -1,6 +1,6 @@
- use std::borrow::Cow;
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use rustc_abi::{Size, TagEncoding, VariantIdx, Variants};
- use rustc_codegen_ssa::debuginfo::type_names::compute_debuginfo_type_name;
- use rustc_codegen_ssa::debuginfo::{tag_base_type, wants_c_like_enum_debuginfo};
---- a/compiler/rustc_codegen_llvm/src/debuginfo/metadata/type_map.rs
-+++ b/compiler/rustc_codegen_llvm/src/debuginfo/metadata/type_map.rs
-@@ -1,6 +1,6 @@
- use std::cell::RefCell;
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use rustc_abi::{Align, Size, VariantIdx};
- use rustc_data_structures::fingerprint::Fingerprint;
- use rustc_data_structures::fx::FxHashMap;
---- a/compiler/rustc_codegen_llvm/src/debuginfo/mod.rs
-+++ b/compiler/rustc_codegen_llvm/src/debuginfo/mod.rs
-@@ -5,7 +5,7 @@
- use std::sync::Arc;
- use std::{iter, ptr};
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use metadata::create_subroutine_type;
- use rustc_abi::Size;
- use rustc_codegen_ssa::debuginfo::type_names;
---- a/compiler/rustc_codegen_llvm/src/llvm/diagnostic.rs
-+++ b/compiler/rustc_codegen_llvm/src/llvm/diagnostic.rs
-@@ -1,6 +1,6 @@
- //! LLVM diagnostic reports.
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use rustc_span::InnerSpan;
- 
- pub(crate) use self::Diagnostic::*;
 --- a/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
 +++ b/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
-@@ -1,6 +1,6 @@
- #![expect(dead_code)]
- 
--use libc::{c_char, c_uchar, c_uint};
-+use std::ffi::{c_char, c_uchar, c_uint};
- 
- use super::MetadataKindId;
- use super::ffi::{AttributeKind, BasicBlock, Metadata, Module, Type, Value};
 @@ -48,12 +48,12 @@
      pub(crate) fn LLVMRustHasFnAttribute(
          F: &Value,
@@ -218,15 +47,6 @@
      );
      pub(crate) fn LLVMGetFirstFunction<'ll>(M: Module<'ll>) -> Option<&'ll Value>;
      pub(crate) fn LLVMGetNextFunction(Fn: &Value) -> Option<&Value>;
-@@ -67,7 +67,7 @@
-     pub(crate) fn LLVMRustGetFunctionCall(
-         F: &Value,
-         name: *const c_char,
--        NameLen: libc::size_t,
-+        NameLen: usize,
-     ) -> Option<&Value>;
- 
-     pub(crate) safe fn LLVMRustIsCall(V: &Value) -> bool;
 @@ -153,12 +153,14 @@
          EnzymeSetCLBool: EnzymeSetCLBoolFn,
          EnzymeSetCLString: EnzymeSetCLStringFn,
@@ -291,37 +111,8 @@
          fn get_enzyme_path(sysroot: &Sysroot) -> Result<PathBuf, EnzymeLibraryError> {
              let llvm_version_major = llvm::LLVMRustVersionMajor();
              let mut searched = Vec::new();
---- a/compiler/rustc_codegen_llvm/src/llvm/ffi.rs
-+++ b/compiler/rustc_codegen_llvm/src/llvm/ffi.rs
-@@ -18,7 +18,8 @@
- use std::ptr;
- 
- use bitflags::bitflags;
--use libc::{c_char, c_int, c_uchar, c_uint, c_ulonglong, c_void, size_t};
-+use std::ffi::{c_char, c_int, c_uchar, c_uint, c_ulonglong, c_void};
-+use usize as size_t;
- 
- pub(crate) use self::branded::{
-     Context, ContextRaw, Module, ModuleRaw, Type, wrap_llcx, wrap_llmod,
---- a/compiler/rustc_codegen_llvm/src/llvm/metadata_kind.rs
-+++ b/compiler/rustc_codegen_llvm/src/llvm/metadata_kind.rs
-@@ -1,4 +1,4 @@
--use libc::c_uint;
-+use std::ffi::{c_uint};
- 
- pub(crate) use self::fixed_kinds::*;
- 
 --- a/compiler/rustc_codegen_llvm/src/llvm/mod.rs
 +++ b/compiler/rustc_codegen_llvm/src/llvm/mod.rs
-@@ -5,7 +5,7 @@
- use std::ptr;
- use std::string::FromUtf8Error;
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use rustc_abi::{AddressSpace, Align, Size, WrappingRange};
- use rustc_llvm::RustString;
- 
 @@ -399,7 +399,13 @@
          } else {
              let err = CStr::from_ptr(cstr).to_bytes();
@@ -381,15 +172,6 @@
      ) -> Result<PathBuf, RustOffloadLibraryError> {
 --- a/compiler/rustc_codegen_llvm/src/llvm_util.rs
 +++ b/compiler/rustc_codegen_llvm/src/llvm_util.rs
-@@ -6,7 +6,7 @@
- use std::sync::Once;
- use std::{ptr, slice, str};
- 
--use libc::c_int;
-+use std::ffi::{c_int};
- use rustc_abi::Endian;
- use rustc_codegen_ssa::back::versioned_llvm_target;
- use rustc_codegen_ssa::base::wants_wasm_eh;
 @@ -31,9 +31,15 @@
  
  pub(crate) fn init(sess: &EarlySession) {
@@ -407,17 +189,6 @@
          }
          INIT.call_once(|| {
              configure_llvm(sess);
---- a/compiler/rustc_codegen_llvm/src/type_.rs
-+++ b/compiler/rustc_codegen_llvm/src/type_.rs
-@@ -1,7 +1,7 @@
- use std::borrow::Borrow;
- use std::fmt;
- 
--use libc::c_uint;
-+use std::ffi::{c_uint};
- use rustc_abi::{AddressSpace, Align, Float, Integer, Reg, Size};
- use rustc_codegen_ssa::traits::*;
- use rustc_data_structures::small_c_str::SmallCStr;
 --- a/compiler/rustc_codegen_ssa/src/back/write.rs
 +++ b/compiler/rustc_codegen_ssa/src/back/write.rs
 @@ -440,6 +440,8 @@
@@ -847,21 +618,6 @@
  }
  
  extern "C" char *LLVMRustGetLastError(void) {
---- a/compiler/rustc_llvm/src/lib.rs
-+++ b/compiler/rustc_llvm/src/lib.rs
-@@ -5,7 +5,12 @@
- use std::cell::RefCell;
- use std::{ptr, slice};
- 
-+#[cfg(not(target_os = "kolibrios"))]
- use libc::size_t;
-+// Kolibri's C ABI represents size_t at the native pointer width. The
-+// libc crate does not export its OS-specific size_t alias on this target.
-+#[cfg(target_os = "kolibrios")]
-+use usize as size_t;
- 
- unsafe extern "C" {
-     /// Opaque type that allows C++ code to write bytes to a Rust-side buffer,
 --- a/compiler/rustc_metadata/src/host_dylib.rs
 +++ b/compiler/rustc_metadata/src/host_dylib.rs
 @@ -9,10 +9,12 @@
@@ -905,30 +661,6 @@
 +) -> Result<T, DylibError> {
 +    Err(DylibError::DlOpen(path.display().to_string(), "native dynamic libraries are unsupported in the compiler prototype".into()))
 +}
---- a/compiler/rustc_sanitizers/src/ignorelist/ffi.rs
-+++ b/compiler/rustc_sanitizers/src/ignorelist/ffi.rs
-@@ -3,7 +3,10 @@
- use std::ptr;
- use std::string::FromUtf8Error;
- 
-+#[cfg(not(target_os = "kolibrios"))]
- use libc::size_t;
-+#[cfg(target_os = "kolibrios")]
-+use usize as size_t;
- 
- #[repr(C)]
- #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
---- a/compiler/rustc_sanitizers/src/ignorelist/mod.rs
-+++ b/compiler/rustc_sanitizers/src/ignorelist/mod.rs
-@@ -25,7 +25,7 @@
-         use std::ffi::CString;
-         let c_paths: Vec<CString> =
-             paths.iter().map(|p| CString::new(p.as_str()).unwrap()).collect();
--        let c_ptrs: Vec<*const libc::c_char> = c_paths.iter().map(|c| c.as_ptr()).collect();
-+        let c_ptrs: Vec<*const core::ffi::c_char> = c_paths.iter().map(|c| c.as_ptr()).collect();
- 
-         let mut inner = std::ptr::null_mut();
-         let err = ffi::build_string(|err| unsafe {
 --- a/compiler/rustc_session/src/filesearch.rs
 +++ b/compiler/rustc_session/src/filesearch.rs
 @@ -257,9 +257,9 @@

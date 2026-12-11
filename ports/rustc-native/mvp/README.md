@@ -13,6 +13,9 @@ The script pins the Rust and LLVM source revisions. It downloads i386 GNU
 headers for compilation only; it does not link Linux libc into a guest
 program. CMake and Ninja build LLVM and LLD with the x86 backend and without
 threads. GNU C++ and musl sources retain their upstream licenses.
+The bootstrap also uses Rust's checksum-pinned `libc` crate with a small
+KolibriOS target entry for primitive C types. It provides type definitions,
+not a POSIX implementation, and is used by the native compiler build only.
 
 The build places `RUSTC.KEX`, `RUSTC.BIN` and `KOSLD.KEX` in
 `out-native/kolibri-mvp`. The two-file compiler layout is intentional:

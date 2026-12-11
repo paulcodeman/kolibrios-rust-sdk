@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Collect public license texts for the pinned upstream build.
 set -euo pipefail
-if (( $# != 2 )); then
-  echo "Usage: $0 PINNED-RUST-SOURCE NEW-NOTICES-DIRECTORY" >&2
+if (( $# != 2 && $# != 3 )); then
+  echo "Usage: $0 PINNED-RUST-SOURCE NEW-NOTICES-DIRECTORY [PATCHED-LIBC-SOURCE]" >&2
   exit 2
 fi
 rust=$(realpath -e -- "$1")
@@ -29,3 +29,8 @@ tar -xOf "$work/musl.tar.gz" musl-1.2.5/COPYRIGHT > "$out/musl/COPYRIGHT"
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 python3 "$root/../../cross-std/kit/collect-crate-notices.py" \
   "${CARGO_HOME:-$HOME/.cargo}" "$out/crates" "$rust/Cargo.lock" "$rust/library/Cargo.lock"
+if (( $# == 3 )); then
+  libc=$(realpath -e -- "$3")
+  mkdir -p -- "$out/crates/${libc##*/}"
+  cp -- "$libc/"{LICENSE-MIT,LICENSE-APACHE} "$out/crates/${libc##*/}/"
+fi

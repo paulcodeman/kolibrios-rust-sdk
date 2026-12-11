@@ -1,0 +1,14 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -355,6 +355,11 @@
+         pub use crate::xous::*;
+ 
+         prelude!();
++    } else if #[cfg(target_os = "kolibrios")] {
++        // Only native C ABI types; this does not assert availability of POSIX APIs.
++        mod primitives;
++        pub use crate::primitives::*;
++        pub type size_t = usize;
+     } else {
+         // non-supported targets: empty...
+     }
