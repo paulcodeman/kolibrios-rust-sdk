@@ -2,7 +2,7 @@ name: KolibriOS native compiler bundle
 on:
   push:
     tags: ['v*-alpha.*']
-    branches: [ci/kolibri-native-libc-types]
+    branches: [ci/kolibri-native-upstream-rng]
   workflow_dispatch:
     inputs:
       version:
