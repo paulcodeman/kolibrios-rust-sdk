@@ -1,5 +1,5 @@
 //! Exercise the standard compiler driver in a real guest through Command.
-use std::process::Command;
+use std::{fs, path::Path, process::Command};
 
 fn main() {
     const RUSTC: &str = "/hd0/1/RUSTC.KEX";
@@ -24,5 +24,25 @@ fn main() {
     assert_eq!(root.status.code(), Some(0));
     assert!(root.stderr.is_empty());
     assert!(String::from_utf8(root.stdout).unwrap().trim().eq_ignore_ascii_case("/hd0/1/SYSROOT"));
+    const SOURCE: &str = "/tmp0/1/diag O'Brien.rs";
+    const OUTPUT: &str = "/tmp0/1/BADLINK.KEX";
+    assert!(!Path::new(OUTPUT).exists());
+    fs::write(SOURCE, "fn main() {}\n").unwrap();
+    let link = Command::new(RUSTC).args([
+        "-Zunstable-options", "-Zcodegen-backend=llvm",
+        "--target", "/hd0/1/i686-unknown-kolibrios.json",
+        "--sysroot", "/hd0/1/SYSROOT", "--edition=2024",
+        "--crate-name", "link_diagnostic", "-Copt-level=1", "-Ccodegen-units=1",
+        "-Clto=off", "-Cembed-bitcode=no", "--emit=link", "-Clinker-flavor=ld.lld",
+        "-Clinker=/hd0/1/KOSLD.KEX", "-Clink-arg=-T/hd0/1/RUSTAPP.LD",
+        "-Clink-arg=/hd0/1/ENTRY.O", "-Clink-arg=/hd0/1/ABSENT-LINK-INPUT.o",
+        SOURCE, "-o", OUTPUT,
+    ]).output().unwrap();
+    assert_eq!(link.status.code(), Some(1));
+    assert!(link.stdout.is_empty());
+    let diagnostic = String::from_utf8_lossy(&link.stderr);
+    assert!(diagnostic.contains("cannot open /hd0/1/ABSENT-LINK-INPUT.o"), "{diagnostic}");
+    assert!(diagnostic.contains("KOSLD: LINK FAILED"), "{diagnostic}");
+    assert!(!Path::new(OUTPUT).exists());
     println!("UPSTREAM DRIVER CLI: PASS");
 }

@@ -27,13 +27,12 @@
  pub mod metadata;
 --- a/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
 +++ b/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,104 @@
 +//! Bridge for an explicit KOSLD.KEX, not a generic process status API.
 +use std::fs;
 +use std::io::{self, ErrorKind};
 +use std::path::Path;
 +use std::process::{Command as StdCommand, Output};
-+use std::time::{Duration, Instant};
 +
 +use super::command::Command;
 +
@@ -54,25 +53,6 @@
 +        Ok(_) => Err(io::Error::new(ErrorKind::AlreadyExists, "KOSLD output already exists")),
 +        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
 +        Err(e) => Err(e),
-+    }
-+}
-+
-+fn run_child(linker: &Path, job: &Path) -> io::Result<Output> {
-+    let response = format!("@{}", path(job)?);
-+    let start = Instant::now();
-+    let mut child = StdCommand::new(path(linker)?).env_clear().arg(response).spawn()?;
-+    loop {
-+        if let Some(status) = child.try_wait()? {
-+            return if status.success() {
-+                Ok(Output { status, stdout: Vec::new(), stderr: Vec::new() })
-+            } else {
-+                Err(io::Error::other(format!("KOSLD link failed ({status}); see board diagnostics")))
-+            };
-+        }
-+        if start.elapsed() >= Duration::from_secs(120) {
-+            return Err(io::Error::new(ErrorKind::TimedOut, "KOSLD did not exit within 120 seconds"));
-+        }
-+        std::thread::sleep(Duration::from_millis(10));
 +    }
 +}
 +
@@ -134,14 +114,18 @@
 +        return Err(invalid("KOSLD link job must have one output and fit in 16 KiB"));
 +    }
 +    fs::write(&job, contents)?;
-+    let linked = run_child(executable, &job);
-+    if linked.as_ref().is_err_and(|e| e.kind() == ErrorKind::TimedOut) {
-+        return linked;
-+    }
++    // A cleared environment selects std's bounded cooperative capture. On
++    // transport failure the child may still be live; leave its private files
++    // alone. The native driver's fatal path exits without unwinding.
++    let linked = StdCommand::new(path(executable)?)
++        .env_clear()
++        .arg(format!("@{}", path(&job)?))
++        .output()?;
 +    let _ = fs::remove_file(&job);
-+    let linked = linked.inspect_err(|_| {
++    if !linked.status.success() {
 +        let _ = fs::remove_file(&staged);
-+    })?;
++        return Ok(linked);
++    }
 +    if let Err(e) = fs::rename(&staged, output) {
 +        let _ = fs::remove_file(&staged);
 +        return Err(e);
