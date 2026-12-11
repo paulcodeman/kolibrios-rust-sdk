@@ -129,3 +129,33 @@ impl Iterator for SplitPaths<'_> {
     type Item = PathBuf;
     fn next(&mut self) -> Option<Self::Item> { self.0.next().map(Path::to_path_buf) }
 }
+
+#[derive(Debug)]
+pub struct JoinPathsError;
+
+impl crate::fmt::Display for JoinPathsError {
+    fn fmt(&self, formatter: &mut crate::fmt::Formatter<'_>) -> crate::fmt::Result {
+        formatter.write_str("path segment contains the ':' separator")
+    }
+}
+
+impl crate::error::Error for JoinPathsError {}
+
+pub fn join_paths<I, T>(paths: I) -> Result<crate::ffi::OsString, JoinPathsError>
+where
+    I: Iterator<Item = T>,
+    T: AsRef<OsStr>,
+{
+    let mut joined = crate::ffi::OsString::new();
+    for (index, path) in paths.enumerate() {
+        let path = path.as_ref();
+        if path.as_encoded_bytes().contains(&b':') {
+            return Err(JoinPathsError);
+        }
+        if index != 0 {
+            joined.push(":");
+        }
+        joined.push(path);
+    }
+    Ok(joined)
+}

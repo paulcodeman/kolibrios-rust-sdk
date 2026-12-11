@@ -14,56 +14,6 @@
      // When attempting to spawn the linker we run a risk of blowing out the
      // size limits for spawning a new process with respect to the arguments
      // we pass on the command line.
---- a/compiler/rustc_codegen_ssa/src/back/linker.rs
-+++ b/compiler/rustc_codegen_ssa/src/back/linker.rs
-@@ -112,27 +112,30 @@
-         }
-     }
- 
--    // The compiler's sysroot often has some bundled tools, so add it to the
--    // PATH for the child.
--    let mut new_path = sess.get_tools_search_paths(self_contained);
--    let mut msvc_changed_path = false;
--    if sess.target.is_like_msvc
--        && let Some(ref tool) = msvc_tool
--    {
--        for (k, v) in tool.env() {
--            if k == "PATH" {
--                new_path.extend(env::split_paths(v));
--                msvc_changed_path = true;
--            } else {
--                cmd.env(k, v);
-+    // The native Kolibri linker uses an explicit absolute path, not PATH.
-+    if !cfg!(target_os = "kolibrios") {
-+        // The compiler's sysroot often has some bundled tools, so add it to the
-+        // PATH for the child.
-+        let mut new_path = sess.get_tools_search_paths(self_contained);
-+        let mut msvc_changed_path = false;
-+        if sess.target.is_like_msvc
-+            && let Some(ref tool) = msvc_tool
-+        {
-+            for (k, v) in tool.env() {
-+                if k == "PATH" {
-+                    new_path.extend(env::split_paths(v));
-+                    msvc_changed_path = true;
-+                } else {
-+                    cmd.env(k, v);
-+                }
-             }
-         }
--    }
- 
--    if !msvc_changed_path && let Some(path) = env::var_os("PATH") {
--        new_path.extend(env::split_paths(&path));
-+        if !msvc_changed_path && let Some(path) = env::var_os("PATH") {
-+            new_path.extend(env::split_paths(&path));
-+        }
-+        cmd.env("PATH", env::join_paths(new_path).unwrap());
-     }
--    cmd.env("PATH", env::join_paths(new_path).unwrap());
- 
-     // FIXME: Move `/LIBPATH` addition for uwp targets from the linker construction
-     // to the linker args construction.
 --- a/compiler/rustc_codegen_ssa/src/back/mod.rs
 +++ b/compiler/rustc_codegen_ssa/src/back/mod.rs
 @@ -6,6 +6,8 @@

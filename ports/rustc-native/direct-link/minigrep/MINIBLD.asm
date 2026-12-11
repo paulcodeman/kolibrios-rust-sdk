@@ -6,6 +6,7 @@ db 'MENUET01'
 dd 1,start,image,mem,mem,0,0
 start:
  cld
+ call init_status
  mov ebx,check_paths
 .check:
  mov eax,[ebx]
@@ -22,6 +23,8 @@ start:
  mov eax,compiler
  mov edx,lib_args
  call launch_wait
+ test eax,eax
+ jnz fail
  mov eax,ram_lib
  mov edx,disk_lib
  mov ecx,1
@@ -32,12 +35,15 @@ start:
  mov eax,compiler
  mov edx,bin_args
  call launch_wait
+ mov [build_status],eax
  mov eax,ram_app
  call stat_path
  cmp eax,5
  je .absent
  test eax,eax
  jnz fail
+ cmp dword [build_status],0
+ jne fail
  mov eax,ram_app
  mov edx,disk_app
  xor ecx,ecx
@@ -47,14 +53,22 @@ start:
  mov eax,ram_app
  mov edx,query
  call launch_wait
+ test eax,eax
+ jnz fail
+ mov edi,good_mark
  mov esi,success
  jmp finish
 .absent:
+ cmp dword [build_status],1
+ jne fail
+ mov edi,missing_mark
  mov esi,missing
  jmp finish
 fail:
+ mov edi,fail_mark
  mov esi,failure
 finish:
+ mov [done_req+16],edi
  call trace
  mov eax,80
  mov ebx,done_req
@@ -67,9 +81,49 @@ stat_path:
  mov ebx,stat_req
  int 0x40
  ret
+; Register a private mailbox for the SDK's standard child exit frames.
+init_status:
+ mov eax,9
+ mov ebx,info
+ mov ecx,-1
+ int 0x40
+ cmp eax,-1
+ je fail
+ mov eax,[info+30]
+ test eax,eax
+ jz fail
+ mov edi,status_pid
+ mov ecx,8
+.hex:
+ rol eax,4
+ mov edx,eax
+ and edx,15
+ mov dl,[hex+edx]
+ mov [edi],dl
+ inc edi
+ loop .hex
+ mov eax,60
+ mov ebx,1
+ mov ecx,inbox
+ mov edx,256
+ int 0x40
+ test eax,eax
+ jnz fail
+ ret
 launch_wait:
  mov [launch_req+24],eax
- mov [launch_req+8],edx
+ mov esi,edx
+ mov edi,payload
+ mov ecx,256-(payload-status_args)
+.copy:
+ lodsb
+ stosb
+ test al,al
+ jz .launch
+ loop .copy
+ jmp fail
+.launch:
+ mov dword [launch_req+8],status_args
  mov eax,80
  mov ebx,launch_req
  int 0x40
@@ -91,6 +145,23 @@ launch_wait:
  jnz .wait
  jmp fail
 .retired:
+ ; Require exactly one status frame from the child. Disappearance is not success.
+ mov dword [inbox],1
+ mov ecx,[inbox+4]
+ mov edx,[inbox+8]
+ mov ebx,[inbox+12]
+ mov esi,[inbox+16]
+ mov eax,[inbox+20]
+ mov dword [inbox+4],8
+ mov dword [inbox],0
+ cmp ecx,24
+ jne fail
+ cmp edx,[child]
+ jne fail
+ cmp ebx,8
+ jne fail
+ cmp esi,0x5354534B
+ jne fail
  ret
 export_file:
  mov [read_req+24],eax
@@ -148,7 +219,7 @@ stat_req: dd 5,0,0,0,info,3,0
 launch_req: dd 7,0,0,0,0,3,0
 read_req: dd 0,0,0,2097152,buf,3,0
 write_req: dd 2,0,0,0,buf,3,0
-done_req: dd 2,0,0,4,done_mark,3,done_path
+done_req: dd 2,0,0,4,0,3,done_path
 check_paths: dd ram_lib,ram_app,disk_lib,disk_app,done_path,0
 compiler: db '/hd0/1/RUSTC.KEX',0
 lib_args: db '@/hd0/1/MINILIB.ARG',0
@@ -158,17 +229,27 @@ ram_app: db '/tmp0/1/MINIGREP.KEX',0
 disk_lib: db '/hd0/1/MINIGREP.RLB',0
 disk_app: db '/hd0/1/MINIGREP.KEX',0
 done_path: db '/hd0/1/DONE.OK',0
-done_mark: db 'DONE'
+good_mark: db 'GOOD'
+missing_mark: db 'MISS'
+fail_mark: db 'FAIL'
+hex: db '0123456789abcdef'
+status_args: db '--status='
+status_pid: db '00000000 '
+payload: times (256-($-status_args)) db 0
 query: db 'needle "/hd0/1/Текст с пробелами.txt"',0
 lib_ok: db 'MINI NATIVE RLIB: PASS',10,0
 app_ok: db 'MINI DIRECT KEX: PASS',10,0
 success: db 'MINI GUEST RUN: DONE',10,0
 missing: db 'MINI DIRECT KEX: ABSENT',10,0
 failure: db 'MINI DRIVER: FAIL',10,0
+align 4
+inbox: dd 0,8
+        times 62 dd 0
 image:
+build_status: rd 1
 child: rd 1
 kind: rd 1
-info: rb 560
+info: rb 1024
 buf: rb 2097152
 rb 4096
 mem:

@@ -46,12 +46,12 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
         assert 'QMP' in json.loads(vm.stdout.readline())
         send('qmp_capabilities')
         deadline=time.monotonic()+int(os.environ.get('KOS_CAPTURE_SECONDS','365'))
-        done=False
+        outcome=None
         while time.monotonic()<deadline:
             time.sleep(3)
             probe=sp.run([t/'mtype','-i',vol,'::DONE.OK'],capture_output=True)
-            if probe.returncode==0 and probe.stdout==b'DONE':
-                done=True
+            if probe.returncode == 0 and probe.stdout in (b'GOOD', b'MISS', b'FAIL'):
+                outcome = probe.stdout
                 break
         send('screendump',filename=str(out/'board.ppm')); send('quit'); vm.wait(timeout=10)
     finally:
@@ -64,7 +64,8 @@ sp.run(['convert',out/'board.ppm','-crop','400x365+624+270','-resize','1200x1095
 ocr_env=dict(os.environ, OMP_THREAD_LIMIT="1")
 shot=sp.check_output(['tesseract',crop,'stdout','--psm','6'],text=True,stderr=sp.DEVNULL,env=ocr_env)
 (out/'board.txt').write_text(shot); print(shot)
-assert done, "guest did not signal completion"
+expected = b'GOOD' if mode == "good" else b'MISS'
+assert outcome == expected, f"guest outcome {outcome!r}, expected {expected!r}:\n{shot}"
 assert not lib.returncode and 'MINI NATIVE RLIB: PASS' in shot, shot
 archive=(out/'libminigrep.rlib').read_bytes()
 assert archive.startswith(b'!<arch>\n')
@@ -78,6 +79,6 @@ if mode=='good':
     assert 'must not print' not in shot.lower() and 'KOSLD: PASS' in shot, shot
     print(f'GUEST LINKED KEX: {len(p)} bytes')
 else:
-    assert result.returncode and 'MINI DIRECT KEX: ABSENT' in shot, shot
+    assert result.returncode, 'negative build produced an executable'
     assert 'libabsent.rlib' in shot or 'extern location' in shot, shot
     print('GUEST LINKED KEX: absent')

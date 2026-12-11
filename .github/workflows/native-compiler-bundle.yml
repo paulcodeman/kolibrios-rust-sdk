@@ -2,6 +2,7 @@ name: KolibriOS native compiler bundle
 on:
   push:
     tags: ['v*-alpha.*']
+    branches: [ci/kolibri-native-path-join-v3]
   workflow_dispatch:
     inputs:
       version:
@@ -20,12 +21,20 @@ jobs:
       run:
         shell: bash
     env:
-      RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+      # Preview artifacts are intentionally not release artifacts.
+      RELEASE_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_type == 'tag' && github.ref_name || 'v0.0.0-alpha.0' }}
     steps:
       - name: Install build and test dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends             ca-certificates curl git build-essential gcc-14 g++-14 gcc-multilib g++-multilib             binutils patch python3 python3-pip python-is-python3 fasm xz-utils unzip             mtools qemu-system-x86 seabios imagemagick tesseract-ocr tesseract-ocr-eng
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential gcc-14 g++-14 gcc-multilib g++-multilib \
+            binutils file patch python3 python3-pip python-is-python3 fasm xz-utils unzip \
+            mtools qemu-system-x86 seabios imagemagick tesseract-ocr tesseract-ocr-eng
+          # Fail before the long LLVM bootstrap if an essential tool is absent.
+          for tool in ar as file readelf mcopy mformat mtype qemu-system-i386 convert tesseract; do
+            command -v "$tool"
+          done
           for cc in gcc g++ /usr/bin/gcc /usr/bin/g++; do
             test "$("$cc" -dumpversion | cut -d. -f1)" = 14
           done
