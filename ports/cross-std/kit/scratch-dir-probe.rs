@@ -51,6 +51,29 @@ fn main() -> io::Result<()> {
     fs::remove_dir("rust scratch")?;
     assert!(!fs::exists("rust scratch")?);
     assert_eq!(env::current_dir()?,Path::new("/tmp0/1"));
+    let outside = "/tmp0/1/keep outside.txt";
+    fs::write(outside, b"outside")?;
+    let tree = "remove tree";
+    let leaf = Path::new(tree).join("русский путь").join("leaf");
+    fs::create_dir(tree)?;
+    fs::create_dir(Path::new(tree).join("русский путь"))?;
+    fs::create_dir(&leaf)?;
+    fs::create_dir(Path::new(tree).join("empty"))?;
+    for i in 0..27 {
+        fs::write(Path::new(tree).join(format!("long named file {i}.txt")), b"row")?;
+    }
+    fs::write(leaf.join("nested.txt"), b"nested")?;
+    assert_eq!(fs::remove_dir_all(outside).unwrap_err().kind(), io::ErrorKind::NotADirectory);
+    assert_eq!(fs::remove_dir_all("/hd0/1").unwrap_err().kind(), io::ErrorKind::Unsupported);
+    assert!(fs::remove_dir_all("/tmp0/1").is_err());
+    assert_eq!(fs::remove_dir_all("remove tree/..").unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(fs::read(outside)?, b"outside");
+    assert!(fs::exists(leaf.join("nested.txt"))?);
+    fs::remove_dir_all(tree)?;
+    assert!(!fs::exists(tree)?);
+    assert_eq!(fs::remove_dir_all(tree).unwrap_err().kind(), io::ErrorKind::NotFound);
+    assert_eq!(fs::read(outside)?, b"outside");
+    fs::remove_file(outside)?;
     println!("KOLIBRI STD SCRATCH: PASS");
     Ok(())
 }

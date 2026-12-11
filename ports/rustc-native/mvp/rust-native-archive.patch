@@ -21,19 +21,3 @@
  
          let mut archive_tmpfile = BufWriter::new(archive_tmpfile);
          write_archive_to_stream(
-@@ -722,9 +734,15 @@
- 
-         fs::rename(archive_tmpfile_path, output)
-             .map_err(|err| io_error_context("failed to rename archive file", err))?;
-+        #[cfg(not(target_os = "kolibrios"))]
-         archive_tmpdir
-             .close()
-             .map_err(|err| io_error_context("failed to remove temporary directory", err))?;
-+        // The archive was moved out. Nonrecursive removal is sufficient;
-+        // never recursively delete an unexpected file in the scratch directory.
-+        #[cfg(target_os = "kolibrios")]
-+        fs::remove_dir(archive_tmpdir.keep())
-+            .map_err(|err| io_error_context("failed to remove empty temporary directory", err))?;
- 
-         Ok(any_entries)
-     }

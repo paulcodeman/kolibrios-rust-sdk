@@ -66,7 +66,7 @@ File timestamps use full years where the filesystem provides them.
 
 | Current adaptation | Preferred replacement | Don't remove the exception until |
 | --- | --- | --- |
-| [Archive writer](mvp/rust-native-archive.patch) | Real exclusive creation and safe temp-directory cleanup in the shared runtime | Two guest creators racing on one path produce one success; existing bytes survive; cleanup does not follow links or touch other directories; native rustc builds and consumes a fresh rlib. |
+| [Archive writer](mvp/rust-native-archive.patch) | Real exclusive creation in the shared runtime; `TempDir::close` already uses scoped FAT scratch cleanup | Two guest creators racing on one path produce one success; existing bytes survive; native rustc builds and consumes a fresh rlib. |
 | [KOSLD bridge](mvp/rust-native-kosld.patch) | Ordinary process launch with exit status/output, and upstream GNU-style response files | A native build actually crosses the stock 255-byte parameter limit and preserves spaces/Cyrillic; missing and failed child status do not count as success; no stale KEX is accepted. |
 | Compiler entry and sysroot overrides | Reuse the normal startup/runtime and standard self-location where supported | Native rustc finds its own matching sysroot from a different working directory, including paths containing spaces. |
 | Serial codegen and LLVM host changes | Reuse existing portable compiler paths where possible and keep OS-specific dependencies in the platform runtime | Runtime threading/TLS/synchronization and LLVM's host needs have independent tests; unsupported features fail explicitly. |

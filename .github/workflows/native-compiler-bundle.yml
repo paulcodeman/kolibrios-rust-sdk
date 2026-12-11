@@ -2,7 +2,7 @@ name: KolibriOS native compiler bundle
 on:
   push:
     tags: ['v*-alpha.*']
-    branches: [ci/kolibri-upstream-driver-v2]
+    branches: [ci/kolibri-scratch-cleanup]
   workflow_dispatch:
     inputs:
       version:

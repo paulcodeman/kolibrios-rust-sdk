@@ -573,8 +573,47 @@ pub fn rmdir(p: &Path) -> io::Result<()> {
     if code == 0 { Ok(()) } else { Err(fs_error(code)) }
 }
 
-pub fn remove_dir_all(_path: &Path) -> io::Result<()> {
-    unsupported()
+pub fn remove_dir_all(path: &Path) -> io::Result<()> {
+    // Limit this to the same reserved FAT RAM volume as other mutations.
+    // FAT on this volume has no symlink or mount-point traversal. There are
+    // no directory handles, so concurrent renames may still stop the walk.
+    let root = workspace_path(path)?.into_owned();
+    if root.to_str().is_some_and(|p| p.contains('\\')) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    enum Step { Visit(PathBuf), Remove(PathBuf) }
+    let mut work = Vec::new();
+    work.push(Step::Visit(root));
+    while let Some(step) = work.pop() {
+        // The root stays at the bottom of the work list until everything
+        // below it has been removed. Only missing descendants are ignored.
+        let at_root = work.is_empty();
+        let result = match step {
+            Step::Visit(path) => (|| {
+                let ty = query_attr(&absolute_path(&path)?)?.file_type();
+                if ty.is_symlink() { return unsupported(); }
+                if !ty.is_dir() {
+                    return if at_root { Err(io::ErrorKind::NotADirectory.into()) } else { unlink(&path) };
+                }
+                let entries = readdir(&path)?;
+                work.push(Step::Remove(path));
+                // Finish listing the directory before deleting any entry:
+                // FAT enumeration offsets can shift on removal.
+                for entry in entries {
+                    let entry = entry?;
+                    if entry.file_type()?.is_symlink() { return unsupported(); }
+                    work.push(Step::Visit(entry.path()));
+                }
+                Ok(())
+            })(),
+            Step::Remove(path) => rmdir(&path),
+        };
+        match result {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && !at_root => {}
+            other => other?,
+        }
+    }
+    Ok(())
 }
 
 pub fn exists(path: &Path) -> io::Result<bool> {
