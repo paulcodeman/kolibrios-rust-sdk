@@ -55,8 +55,18 @@ fn main() {
     let linked = Command::new(RUSTC).arg(format!("@{ARGFILE}")).output().unwrap();
     assert_eq!(linked.status.code(), Some(0), "{linked:?}");
     assert!(linked.stdout.is_empty() && linked.stderr.is_empty());
-    assert!(fs::read(LINKED).unwrap().starts_with(b"MENUET01"));
+    let image = fs::read(LINKED).unwrap();
+    assert!(image.starts_with(b"MENUET01"));
     assert_eq!(Command::new(LINKED).output().unwrap().status.code(), Some(0));
+
+    // Repeat the same rustc invocation with its output still on disk.
+    // The bridge must reject it without changing the existing executable.
+    let repeat = Command::new(RUSTC).arg(format!("@{ARGFILE}")).output().unwrap();
+    assert_eq!(repeat.status.code(), Some(1), "{repeat:?}");
+    assert!(repeat.stdout.is_empty());
+    let diagnostic = String::from_utf8_lossy(&repeat.stderr);
+    assert!(diagnostic.contains("KOSLD output already exists"), "{diagnostic}");
+    assert_eq!(fs::read(LINKED).unwrap(), image);
 
     *args.last_mut().unwrap() = OUTPUT;
     args.push(&missing_arg);

@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console, ci/kolibri-command-output, ci/kolibri-file-times, ci/kolibri-native-sysroot, ci/kolibri-child-pipes, ci/kolibri-standard-linker-process, ci/kolibri-command-context, ci/kolibri-canonical-path, ci/kolibri-native-path-join-v3, ci/kolibri-native-libc-types, ci/kolibri-native-upstream-rng-v2, ci/kolibri-scratch-cleanup, ci/upstream-csv-portability, ci/kolibri-cooperative-kosld, ci/kolibri-rustc-link-output, ci/kolibri-shared-gnu-escape, ci/kolibri-external-rustc-entry, ci/kolibri-cyrillic-linker-operand, ci/kolibri-libc-free]
+    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console, ci/kolibri-command-output, ci/kolibri-file-times, ci/kolibri-native-sysroot, ci/kolibri-child-pipes, ci/kolibri-standard-linker-process, ci/kolibri-command-context, ci/kolibri-canonical-path, ci/kolibri-native-path-join-v3, ci/kolibri-native-libc-types, ci/kolibri-native-upstream-rng-v2, ci/kolibri-scratch-cleanup, ci/upstream-csv-portability, ci/kolibri-cooperative-kosld, ci/kolibri-rustc-link-output, ci/kolibri-shared-gnu-escape, ci/kolibri-external-rustc-entry, ci/kolibri-cyrillic-linker-operand, ci/kolibri-libc-free, ci/kolibri-standard-native-apis]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'

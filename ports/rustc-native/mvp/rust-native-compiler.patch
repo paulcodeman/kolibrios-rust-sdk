@@ -1,20 +1,5 @@
 --- a/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
 +++ b/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
-@@ -48,12 +48,12 @@
-     pub(crate) fn LLVMRustHasFnAttribute(
-         F: &Value,
-         Name: *const c_uchar, // See "PTR_LEN_STR".
--        NameLen: libc::size_t,
-+        NameLen: usize,
-     ) -> bool;
-     pub(crate) fn LLVMRustRemoveFnAttribute(
-         F: &Value,
-         Name: *const c_uchar, // See "PTR_LEN_STR".
--        NameLen: libc::size_t,
-+        NameLen: usize,
-     );
-     pub(crate) fn LLVMGetFirstFunction<'ll>(M: Module<'ll>) -> Option<&'ll Value>;
-     pub(crate) fn LLVMGetNextFunction(Fn: &Value) -> Option<&Value>;
 @@ -153,12 +153,14 @@
          EnzymeSetCLBool: EnzymeSetCLBoolFn,
          EnzymeSetCLString: EnzymeSetCLStringFn,

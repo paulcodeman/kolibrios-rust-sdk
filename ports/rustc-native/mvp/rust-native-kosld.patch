@@ -60,7 +60,7 @@ new file mode 100644
 index 0000000..189fac5
 --- /dev/null
 +++ b/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,99 @@
 +//! Bridge for an explicit KOSLD.KEX, not a generic process status API.
 +use std::fs;
 +use std::io::{self, ErrorKind};
@@ -82,11 +82,10 @@ index 0000000..189fac5
 +}
 +
 +fn check_absent(p: &Path) -> io::Result<()> {
-+    match fs::metadata(p) {
-+        Ok(_) => Err(io::Error::new(ErrorKind::AlreadyExists, "KOSLD output already exists")),
-+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-+        Err(e) => Err(e),
++    if fs::exists(p)? {
++        return Err(io::Error::new(ErrorKind::AlreadyExists, "KOSLD output already exists"));
 +    }
++    Ok(())
 +}
 +
 +pub(super) fn run(
