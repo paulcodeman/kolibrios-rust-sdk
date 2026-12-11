@@ -7,6 +7,22 @@ dd 1,start,image,mem,mem,0,0
 start:
  cld
  call init_status
+ if defined DRIVER_CLI
+  mov eax,cli_probe
+  mov edx,no_args
+  call launch_wait
+  test eax,eax
+  jnz fail
+  ; Use the raw kernel launcher: Command intentionally requires UTF-8.
+  mov eax,compiler
+  mov edx,non_unicode
+  call launch_wait
+  cmp eax,1
+  jne fail
+  mov edi,good_mark
+  mov esi,cli_ok
+  jmp finish
+ end if
  mov ebx,check_paths
 .check:
  mov eax,[ebx]
@@ -222,6 +238,12 @@ write_req: dd 2,0,0,0,buf,3,0
 done_req: dd 2,0,0,4,0,3,done_path
 check_paths: dd ram_lib,ram_app,disk_lib,disk_app,done_path,0
 compiler: db '/hd0/1/RUSTC.KEX',0
+if defined DRIVER_CLI
+cli_probe: db '/hd0/1/DRVCLI.KEX',0
+no_args: db 0
+non_unicode: db 0xFF,0
+cli_ok: db 'UPSTREAM RAW ARGV: PASS',10,0
+end if
 lib_args: db '@/hd0/1/MINILIB.ARG',0
 bin_args: db '@/hd0/1/MINIMAIN.ARG',0
 ram_lib: db '/tmp0/1/libminigrep.rlib',0

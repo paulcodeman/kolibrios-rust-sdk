@@ -12,6 +12,8 @@ Quick start
    prebuilt minigrep application in this archive.
 
 The example compiles two unmodified upstream Rust sources in KolibriOS.
+Running RUSTC.KEX without arguments shows the standard rustc help.
+Use --version to show the installed compiler version.
 The compiler calls KOSLD automatically to create the executable. Use a
 fresh boot and new output paths for repeat builds. The included response
 files use absolute paths; keep the volume layout for the quick start.

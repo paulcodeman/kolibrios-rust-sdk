@@ -2,7 +2,7 @@ name: KolibriOS native compiler bundle
 on:
   push:
     tags: ['v*-alpha.*']
-    branches: [ci/kolibri-native-buffered-read]
+    branches: [ci/kolibri-upstream-driver]
   workflow_dispatch:
     inputs:
       version:
@@ -65,7 +65,8 @@ jobs:
       - name: Verify the exact ZIP in stock KolibriOS
         run: |
           curl -fLsS --retry 3 --max-time 180 https://builds.kolibrios.org/en_US/data/data/kolibri.iso -o stock.iso
-          bash ports/rustc-native/release/verify-archive.sh result/kolibrios-rust-native-i686.zip stock.iso qemu-proof
+          source "$HOME/.cargo/env"
+          KOS_VERIFY_DRIVER_CLI=1 bash ports/rustc-native/release/verify-archive.sh result/kolibrios-rust-native-i686.zip stock.iso qemu-proof
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: kolibrios-rust-native-i686

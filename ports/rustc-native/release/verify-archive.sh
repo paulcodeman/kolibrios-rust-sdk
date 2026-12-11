@@ -34,3 +34,12 @@ for mode in good missing-crate; do
   python3 "$root/../direct-link/minigrep/run-qemu.py" "$work/payload" "$work/fixture" \
       "$work/fixture/fat32.mbr" "$results/$mode" "$mode" | tee "$results/$mode.log"
 done
+
+# Optional additional test for CI. Compile only independent harnesses, not
+# anything from the ZIP under test. Never include these probes in a release.
+if [[ ${KOS_VERIFY_DRIVER_CLI:-0} == 1 ]]; then
+  bash "$root/../direct-link/build-driver-cli.sh" "$work/payload" "$work/payload/DRVCLI.KEX"
+  fasm -dDRIVER_CLI=1 "$root/../direct-link/minigrep/MINIBLD.asm" "$work/payload/CLIBLD.KEX"
+  python3 "$root/../direct-link/minigrep/run-qemu.py" "$work/payload" "$work/fixture" \
+      "$work/fixture/fat32.mbr" "$results/driver-cli" driver-cli | tee "$results/driver-cli.log"
+fi

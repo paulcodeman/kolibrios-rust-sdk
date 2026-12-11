@@ -3,7 +3,7 @@ import json, os, struct, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 product,b,mbr,out=map(lambda s: Path(s).resolve(),sys.argv[1:5]); mode=sys.argv[5]
 out.mkdir()
-assert mode in ("good", "missing-crate")
+assert mode in ("good", "missing-crate", "driver-cli")
 t=b/'qemu/usr/bin'
 with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ.get("KOS_TMPDIR")) as tmp:
     d=Path(tmp); boot=d/'boot.iso'; floppy=d/'boot.img'; disk=d/'disk.img'
@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
     ini_path=d/'autorun.dat'
     ini_path.write_bytes(b'\r\n'.join(x for x in ini.splitlines() if not x.startswith((b'/SYS/ESKIN',b'/SYS/TITLE.KEX'))) +
         b'\r\n/SYS/DEVELOP/BOARD "" 100\r\n/SYS/TESTLINK.KEX "" 0\r\n')
-    program=product/"MINIBLD.KEX"
+    program=product/("CLIBLD.KEX" if mode == "driver-cli" else "MINIBLD.KEX")
     for a,v in [(ini_path,'SETTINGS/AUTORUN.DAT'),(program,'TESTLINK.KEX')]:
         sp.run([t/'mcopy','-i',floppy,'-o',a,f'::{v}'],check=True)
     boot.write_bytes(iso.replace(baseimg,floppy.read_bytes(),1)); del iso
@@ -64,9 +64,15 @@ sp.run(['convert',out/'board.ppm','-crop','400x365+624+270','-resize','1200x1095
 ocr_env=dict(os.environ, OMP_THREAD_LIMIT="1")
 shot=sp.check_output(['tesseract',crop,'stdout','--psm','6'],text=True,stderr=sp.DEVNULL,env=ocr_env)
 (out/'board.txt').write_text(shot); print(shot)
-expected = b'GOOD' if mode == "good" else b'MISS'
+expected = b'MISS' if mode == "missing-crate" else b'GOOD'
 assert outcome == expected, f"guest outcome {outcome!r}, expected {expected!r}:\n{shot}"
 print(f'GUEST VERDICT: {outcome.decode("ascii")}')
+if mode == "driver-cli":
+    assert 'UPSTREAM DRIVER CLI: PASS' in shot, shot
+    assert 'not valid Unicode' in shot, shot
+    assert 'UPSTREAM RAW ARGV: PASS' in shot, shot
+    assert result.returncode and lib.returncode, "CLI probes must not produce build artifacts"
+    sys.exit(0)
 assert not lib.returncode and 'MINI NATIVE RLIB: PASS' in shot, shot
 archive=(out/'libminigrep.rlib').read_bytes()
 assert archive.startswith(b'!<arch>\n')

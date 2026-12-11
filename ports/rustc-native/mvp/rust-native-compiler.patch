@@ -1,21 +1,15 @@
 --- a/compiler/rustc/src/main.rs
 +++ b/compiler/rustc/src/main.rs
-@@ -33,6 +33,15 @@
+@@ -33,6 +33,9 @@
  // for an example of how to do so.
  rustc_driver::override_c_allocator_in_binary!();
  
 +#[cfg(target_os = "kolibrios")]
-+mod kolibrios;
++core::arch::global_asm!(include_str!("driver-entry.s"), options(att_syntax));
 +
-+#[cfg(not(target_os = "kolibrios"))]
  fn main() -> ExitCode {
      rustc_driver::main()
  }
-+
-+#[cfg(target_os = "kolibrios")]
-+fn main() -> ExitCode {
-+    kolibrios::main()
-+}
 --- a/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
 +++ b/compiler/rustc_codegen_llvm/src/llvm/enzyme_ffi.rs
 @@ -48,12 +48,12 @@
@@ -504,7 +498,7 @@
      ice_path_with_config(None)
  }
  
-+// The experimental KolibriOS std has monotonic time only and no host DLL.
++// KolibriOS std does not yet support the create-and-append mode for ICE reports.
 +#[cfg(target_os = "kolibrios")]
 +fn ice_path_with_config(_config: Option<&UnstableOptions>) -> &'static Option<PathBuf> {
 +    ICE_PATH.get_or_init(|| None)
@@ -514,6 +508,15 @@
  fn ice_path_with_config(config: Option<&UnstableOptions>) -> &'static Option<PathBuf> {
      if ICE_PATH.get().is_some() && config.is_some() && cfg!(debug_assertions) {
          tracing::warn!(
+@@ -1467,7 +1474,7 @@
+     // (e.g. `RUST_BACKTRACE=1`)
+     if env::var_os("RUST_BACKTRACE").is_none() {
+         // HACK: this check is extremely dumb, but we don't really need it to be smarter since this should only happen in the test suite anyway.
+-        let ui_testing = std::env::args().any(|arg| arg == "-Zui-testing");
++        let ui_testing = std::env::args_os().any(|arg| arg == "-Zui-testing");
+         if env!("CFG_RELEASE_CHANNEL") == "dev" && !ui_testing {
+             panic::set_backtrace_style(panic::BacktraceStyle::Short);
+         } else {
 @@ -1664,7 +1671,7 @@
  /// Install our usual `ctrlc` handler, which sets [`rustc_const_eval::CTRL_C_RECEIVED`].
  /// Making this handler optional lets tools can install a different handler, if they wish.
