@@ -2,7 +2,7 @@ name: KolibriOS cross-compiler bundles
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console, ci/kolibri-command-output, ci/kolibri-file-times, ci/kolibri-native-sysroot, ci/kolibri-child-pipes, ci/kolibri-standard-linker-process, ci/kolibri-command-context, ci/kolibri-canonical-path, ci/kolibri-native-path-join-v3, ci/kolibri-native-libc-types, ci/kolibri-native-upstream-rng-v2, ci/kolibri-scratch-cleanup]
+    branches: [main, ci/remove-legacy-sdk, ci/shared-stdlib, ci/root-build-scripts, ci/app-ui, ci/reduce-native-overrides, ci/kosld-response, ci/shared-process-result, ci/native-rustc-capture, ci/separate-console, ci/kolibri-command-output, ci/kolibri-file-times, ci/kolibri-native-sysroot, ci/kolibri-child-pipes, ci/kolibri-standard-linker-process, ci/kolibri-command-context, ci/kolibri-canonical-path, ci/kolibri-native-path-join-v3, ci/kolibri-native-libc-types, ci/kolibri-native-upstream-rng-v2, ci/kolibri-scratch-cleanup, ci/upstream-csv-portability]
     tags: ['v*-alpha.*']
     paths:
       - '.github/workflows/cross-compiler.yml'
@@ -19,6 +19,7 @@ on:
       - 'build.bat'
       - 'tools/build-app.py'
       - 'test/root-build/**'
+      - 'test/upstream-csv/**'
       - 'rust-toolchain.toml'
 concurrency:
   group: kolibrios-cross-${{ github.ref }}
@@ -163,6 +164,24 @@ jobs:
           if not errorlevel 1 exit /b 1
           if exist result\CLI-BAD.KEX exit /b 1
           exit /b 0
+      - name: Stage pinned upstream CSV sources and guest files
+        run: |
+          python test/upstream-csv/prepare.py "CSV app sources"
+          cp "CSV app sources/Русский файл.csv" "CSV app sources/RAGGED.CSV" result/
+          python "SDK kit/compile-kex.py" test/upstream-csv/guest.rs -o "result/CSVCHECK-$PLATFORM.KEX"
+      - name: Build unchanged CSV app on Linux
+        if: env.PLATFORM == 'linux'
+        run: |
+          ./build.sh "CSV app sources" linux -o csv-original
+          python test/upstream-csv/check-host.py csv-original "CSV app sources"
+          ./build.sh "CSV app sources" kolibrios --kit "SDK kit" -o result/CSV-linux.KEX
+      - name: Build unchanged CSV app on Windows
+        if: env.PLATFORM == 'windows'
+        shell: cmd
+        run: |
+          call build.bat "CSV app sources" windows -o csv-original.exe || exit /b 1
+          python test/upstream-csv/check-host.py csv-original.exe "CSV app sources" || exit /b 1
+          call build.bat "CSV app sources" kolibrios --kit "SDK kit" -o result\CSV-windows.KEX || exit /b 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: cross-${{ matrix.platform }}
@@ -186,6 +205,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends fasm mtools qemu-system-x86 seabios imagemagick tesseract-ocr tesseract-ocr-eng
           curl -fLsS --retry 3 --max-time 180 https://builds.kolibrios.org/en_US/data/data/kolibri.iso -o stock.iso
           for platform in linux windows; do
+            KOS_CAPTURE_SECONDS=24 KOS_KEX_CASE=csv-app KOS_CSV_APP="downloads/cross-$platform/CSV-$platform.KEX" \
+              bash ports/cross-prebuilt/verify-kex.sh "downloads/cross-$platform/CSVCHECK-$platform.KEX" \
+              stock.iso "proof-csv-$platform"
             bash ports/cross-prebuilt/verify-kex.sh "downloads/cross-$platform/HELLO-$platform.KEX" stock.iso "proof-$platform"
             KOS_KEX_CASE=current-exe bash ports/cross-prebuilt/verify-kex.sh \
               "downloads/cross-$platform/EXEPATH-$platform.KEX" stock.iso "proof-exe-$platform"
