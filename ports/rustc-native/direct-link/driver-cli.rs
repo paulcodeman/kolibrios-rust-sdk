@@ -33,7 +33,9 @@ fn main() {
     fs::write(SOURCE, "fn main() {}\n").unwrap();
     // The guest loader caps the outer command at 255 bytes. Rustc argfiles
     // use one literal argument per line, not GNU linker response quoting.
-    fs::copy("/hd0/1/ENTRY.O", "/tmp0/1/Entry O'Brien.o").unwrap();
+    // The guest's fs::copy only accepts RAM-volume source paths.
+    let entry = fs::read("/hd0/1/ENTRY.O").unwrap();
+    fs::write("/tmp0/1/Entry O'Brien.o", entry).unwrap();
     let mut args = vec![
         "-Zunstable-options", "-Zcodegen-backend=llvm",
         "--target", "/hd0/1/i686-unknown-kolibrios.json",

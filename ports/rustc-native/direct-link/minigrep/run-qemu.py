@@ -59,8 +59,7 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
     result=sp.run([t/'mcopy','-i',vol,'::MINIGREP.KEX',out/'MINIGREP.KEX'],capture_output=True)
     lib=sp.run([t/'mcopy','-i',vol,'::MINIGREP.RLB',out/'libminigrep.rlib'],capture_output=True)
 
-if mode == "driver-cli":
-    assert outcome == b'GOOD', f"driver CLI assertions failed: {outcome!r}"
+if mode == "driver-cli" and outcome == b'GOOD':
     assert result.returncode and lib.returncode, "CLI probes must not produce build artifacts"
     print("GUEST DRIVER CLI: PASS (status, streams, help, sysroot, raw Unicode, quoted link inputs and actual LLD diagnostic)")
     sys.exit(0)
@@ -70,6 +69,8 @@ sp.run(['convert',out/'board.ppm','-crop','400x365+624+270','-resize','1200x1095
 ocr_env=dict(os.environ, OMP_THREAD_LIMIT="1")
 shot=sp.check_output(['tesseract',crop,'stdout','--psm','6'],text=True,stderr=sp.DEVNULL,env=ocr_env)
 (out/'board.txt').write_text(shot); print(shot)
+if mode == 'driver-cli':
+    raise AssertionError(f"driver CLI assertions failed: {outcome!r}")
 expected = b'MISS' if mode == "missing-crate" else b'GOOD'
 assert outcome == expected, f"guest outcome {outcome!r}, expected {expected!r}:\n{shot}"
 print(f'GUEST VERDICT: {outcome.decode("ascii")}')
