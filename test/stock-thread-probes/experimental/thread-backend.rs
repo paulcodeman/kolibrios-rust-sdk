@@ -1,5 +1,4 @@
 //! Private MENUET02 spawn/join probe. The exported shutdown is for the test only.
-use crate::alloc::{GlobalAlloc, Layout,System};
 use crate::arch::global_asm;
 use crate::cell::UnsafeCell;
 use crate::io;
@@ -15,8 +14,8 @@ const LIVE:u8=2;
 const REAP:u8=3;
 const DONE:u8=4;
 #[derive(Clone,Copy)]
-struct Entry{ state:u8, generation:u32, tid:u32, stack:usize, len:usize, detached:bool }
-const EMPTY:Entry=Entry{state:FREE,generation:0,tid:0,stack:0,len:0,detached:false};
+struct Entry{ state:u8, generation:u32, tid:u32, stack:usize, detached:bool }
+const EMPTY:Entry=Entry{state:FREE,generation:0,tid:0,stack:0,detached:false};
 struct State{ slots:[Entry;CAP], reaper_tid:u32, reaper_stack:usize, stop:bool, exit_code:Option<i32> }
 struct Registry{ busy:AtomicBool, inner:UnsafeCell<State> }
 unsafe impl Sync for Registry{}
@@ -78,7 +77,7 @@ fn reap_loop(){
         });
         if stop{return;}
         if let Some((i,claim))=chosen{
-            unsafe{System.dealloc(crate::ptr::with_exposed_provenance_mut(claim.stack),layout(claim.len).unwrap());}
+            release_stack(claim.stack);
             with(|s|{
                 let e=&mut s.slots[i];
                 debug_assert!(e.state==REAP && e.generation==claim.generation);
@@ -90,9 +89,23 @@ fn reap_loop(){
         }else{tick();}
     }
 }
-fn layout(len:usize)->io::Result<Layout>{
-    Layout::from_size_align(len,16).map_err(|_|io::Error::new(io::ErrorKind::InvalidInput,"invalid stack size"))
+const PAGE: usize = 4096;
+fn stack_size(len:usize)->io::Result<usize>{
+    len.checked_add(PAGE-1).map(|size|size & !(PAGE-1))
+        .filter(|&size|size >= PAGE && size <= i32::MAX as usize)
+        .ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"invalid stack size"))
 }
+fn alloc_stack(len:usize)->io::Result<*mut u8>{
+    // ThreadInit allocation already initialized the process heap.
+    let raw=sys(68,12,len as u32,0) as usize;
+    if raw==0{return Err(io::Error::from(io::ErrorKind::OutOfMemory));}
+    if raw % PAGE != 0 || raw.checked_add(len).is_none(){
+        release_stack(raw);
+        return Err(io::Error::other("invalid page-aligned kernel stack"));
+    }
+    Ok(crate::ptr::with_exposed_provenance_mut(raw))
+}
+fn release_stack(raw:usize){sys(68,13,raw as u32,0);}
 fn launch(stack:*mut u8,len:usize,init:*mut ThreadInit)->u32{
     let frame=unsafe{stack.add(len-16).cast::<*mut ThreadInit>()};
     unsafe{frame.write(init);}
@@ -102,12 +115,10 @@ fn reaper()->io::Result<()>{
     with(|s|{
         if s.stop{return Err(io::Error::other("test reaper stopped"));}
         if s.reaper_tid!=0{return Ok(());}
-        let l=layout(REAPER_STACK)?;
-        let p=unsafe{System.alloc(l)};
-        if p.is_null(){return Err(io::Error::from(io::ErrorKind::OutOfMemory));}
+        let p=alloc_stack(REAPER_STACK)?;
         let tid=launch(p,REAPER_STACK,crate::ptr::null_mut());
         if (tid as i32)<=0{
-            unsafe{System.dealloc(p,l);}
+            release_stack(p.expose_provenance());
             return Err(io::Error::other("could not launch test reaper"));
         }
         s.reaper_stack=p.expose_provenance();
@@ -119,9 +130,7 @@ fn reaper()->io::Result<()>{
 pub struct Thread{slot:usize,generation:u32,joined:bool}
 impl Thread{
     pub unsafe fn new(stack:usize,init:Box<ThreadInit>)->io::Result<Self>{
-        let len=stack.max(DEFAULT_MIN_STACK_SIZE).checked_add(15)
-            .ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"stack overflow"))? & !15;
-        let l=layout(len)?;
+        let len=stack_size(stack.max(DEFAULT_MIN_STACK_SIZE))?;
         reaper()?;
         let (slot,generation)=with(|s|{
             if s.exit_code.is_some(){return None;}
@@ -133,20 +142,22 @@ impl Thread{
             }
             None
         }).ok_or_else(||io::Error::new(io::ErrorKind::WouldBlock,"test registry full"))?;
-        let p=unsafe{System.alloc(l)};
-        if p.is_null(){
-            with(|s|s.slots[slot].state=FREE);
-            return Err(io::Error::from(io::ErrorKind::OutOfMemory));
-        }
+        let p=match alloc_stack(len){
+            Ok(p)=>p,
+            Err(error)=>{
+                with(|s|s.slots[slot].state=FREE);
+                return Err(error);
+            }
+        };
         let init=Box::into_raw(init);
         let tid=if FAIL_LAUNCH.swap(false,AcqRel){u32::MAX}else{launch(p,len,init)};
         if (tid as i32)<=0{
-            unsafe{drop(Box::from_raw(init));System.dealloc(p,l);}
+            unsafe{drop(Box::from_raw(init));} release_stack(p.expose_provenance());
             with(|s|s.slots[slot].state=FREE);
             return Err(io::Error::other("failed to launch thread"));
         }
         with(|s|{
-            s.slots[slot]=Entry{state:LIVE,generation,tid,stack:p.expose_provenance(),len,detached:false};
+            s.slots[slot]=Entry{state:LIVE,generation,tid,stack:p.expose_provenance(),detached:false};
         });
         Ok(Self{slot,generation,joined:false})
     }
@@ -184,7 +195,7 @@ pub extern "C" fn __rust_kos_probe_stop_reaper()->bool{
     let Some((tid,stack))=v else{return false};
     for _ in 0..250{
         if gone(tid) {
-            unsafe{System.dealloc(crate::ptr::with_exposed_provenance_mut(stack),layout(REAPER_STACK).unwrap());}
+            release_stack(stack);
             return true;
         }
         tick();

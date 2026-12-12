@@ -44,6 +44,11 @@ The probes cover ordinary spawn/join/detach with real TLS destructors; standard
 Mutex, RwLock, Condvar, Once and parking plus 420 lifecycle checks; an explicit
 foreign-slot sentinel (not the Newlib DLL); and cooperative, supervised main
 return and exit from a worker with status sent from the launched task.
+The disposable target enables inline stack probes and disables the single-thread
+assumption. The stacks begin at raw kernel allocation boundaries rather than
+inside aligned System allocations. A worker exercises a 44 KiB frame; invalid
+stack sizes are rejected before launch.
 The experimental backend is not suitable for arbitrary applications: it has
-no stack guard, no forced termination of uncooperative tasks, no general
+no recovery guarantee after hitting a kernel guard page, no forced termination
+of uncooperative tasks, no general
 cross-thread stdio broker, no mixed-runtime guarantee, and no SMP proof.

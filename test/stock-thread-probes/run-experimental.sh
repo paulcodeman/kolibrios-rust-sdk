@@ -25,6 +25,18 @@ export KOLIBRI_RUST_TOOLCHAIN_BIN="$bin"
 export RUSTC_BOOTSTRAP=1
 mkdir -p "$work/probe/ports/cross-std"
 cp -R -- "$root/ports/cross-std/kit" "$work/probe/ports/cross-std/"
+# This disposable runtime is actually multithreaded; do not generate atomics
+# with LLVM's single-thread synchronization scope or use that target for normal SDK builds.
+python3 - "$work/probe/ports/cross-std/kit/i686-unknown-kolibrios.json" <<'PYTARGET'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+target = json.loads(p.read_bytes())
+assert target["singlethread"] is True
+target["singlethread"] = False
+target["stack-probes"] = {"kind": "inline"}
+p.write_text(json.dumps(target) + "\n")
+PYTARGET
 cp -R -- "$root/stdlib" "$work/probe/"
 patch --directory="$work/probe" -p1 --batch --forward --fuzz=0 < "$tests/private-sysroot.patch"
 overlay="$work/probe/stdlib/library/std/src/sys"

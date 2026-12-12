@@ -63,6 +63,20 @@ fn run(n:u32)->u32{
     n*10
 }
 fn released()->u32{unsafe{__rust_kos_probe_released_stacks()}}
+#[inline(never)]
+fn many_pages(n: u8) -> u8 {
+    // Volatile test of distinct locations in an ordinary, in-bounds Rust array.
+    let mut frame=std::mem::MaybeUninit::<[u8; 45_056]>::uninit();
+    let p=std::hint::black_box(frame.as_mut_ptr().cast::<u8>());
+    let mut sum=0u8;
+    for i in 0..11 {
+        unsafe { p.add(i*4096).write_volatile(n+i as u8); }
+    }
+    for i in 0..11 {
+        sum=sum.wrapping_add(unsafe {p.add(i*4096).read_volatile()});
+    }
+    sum
+}
 fn main(){
     NEXT.with(|t|t.0.set(0xffff));
     // Reserve the secondary key first. It is installed in each worker from
@@ -105,6 +119,14 @@ fn main(){
     assert_eq!(FIRST.load(Acquire),5);
     assert_eq!(SECOND.load(Acquire),5);
     assert_eq!(NEXT.with(|t|t.0.get()),0xffff);
+    assert_eq!(
+        thread::Builder::new().stack_size(usize::MAX).spawn(|| ())
+            .unwrap_err().kind(),
+        std::io::ErrorKind::InvalidInput,
+    );
+    let large_frame=thread::Builder::new().stack_size(64*1024+1)
+        .spawn(||many_pages(13)).unwrap();
+    assert_eq!(large_frame.join().unwrap(),198);
     assert!(unsafe{__rust_kos_probe_stop_reaper()});
     println!("RUST STD SPAWN JOIN DETACH: PASS");
 }
