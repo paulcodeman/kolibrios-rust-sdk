@@ -1,0 +1,226 @@
+//! Private MENUET02 spawn/join probe. The exported shutdown is for the test only.
+use crate::alloc::{GlobalAlloc, Layout,System};
+use crate::arch::global_asm;
+use crate::cell::UnsafeCell;
+use crate::io;
+use crate::sync::atomic::{AtomicBool,AtomicU32,Ordering::*};
+use crate::thread::ThreadInit;
+
+pub const DEFAULT_MIN_STACK_SIZE:usize=64*1024;
+const REAPER_STACK:usize=64*1024;
+const CAP:usize=16;
+const FREE:u8=0;
+const START:u8=1;
+const LIVE:u8=2;
+const REAP:u8=3;
+const DONE:u8=4;
+#[derive(Clone,Copy)]
+struct Entry{ state:u8, generation:u32, tid:u32, stack:usize, len:usize, detached:bool }
+const EMPTY:Entry=Entry{state:FREE,generation:0,tid:0,stack:0,len:0,detached:false};
+struct State{ slots:[Entry;CAP], reaper_tid:u32, reaper_stack:usize, stop:bool, exit_code:Option<i32> }
+struct Registry{ busy:AtomicBool, inner:UnsafeCell<State> }
+unsafe impl Sync for Registry{}
+static REG:Registry=Registry{busy:AtomicBool::new(false),inner:UnsafeCell::new(State{
+    slots:[EMPTY;CAP],reaper_tid:0,reaper_stack:0,stop:false,exit_code:None,
+})};
+static RELEASED:AtomicU32=AtomicU32::new(0);
+static FAIL_LAUNCH:AtomicBool=AtomicBool::new(false);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn __rust_kos_probe_fail_thread_launch(){FAIL_LAUNCH.store(true,Release);}
+#[unsafe(no_mangle)]
+pub extern "C" fn __rust_kos_probe_released_stacks()->u32{RELEASED.load(Acquire)}
+
+struct Guard;
+impl Drop for Guard{fn drop(&mut self){REG.busy.store(false,Release);}}
+fn with<R>(f:impl FnOnce(&mut State)->R)->R{
+    while REG.busy.compare_exchange_weak(false,true,Acquire,Relaxed).is_err(){tick();}
+    let _g=Guard;
+    f(unsafe{&mut *REG.inner.get()})
+}
+unsafe extern "C"{
+    fn __rust_kos_process_call(a:u32,b:u32,c:u32,d:u32,s:u32)->u32;
+    fn __rust_kos_probe_thread_entry();
+    fn __rust_kos_probe_tls_cleanup();
+}
+fn sys(a:u32,b:u32,c:u32,d:u32)->u32{unsafe{__rust_kos_process_call(a,b,c,d,0)}}
+fn tick(){sys(5,1,0,0);}
+fn gone(tid:u32)->bool{sys(18,21,tid,0)==0}
+
+global_asm!(
+    ".global __rust_kos_probe_thread_entry",
+    "__rust_kos_probe_thread_entry:",
+    "cld", "mov eax,[esp]", "and esp,-16", "sub esp,12", "push eax",
+    "call __rust_kos_probe_thread_start",
+    "mov eax,-1", "int 0x40", "ud2",
+);
+
+#[inline(never)]
+fn body(init:Box<ThreadInit>){init.init()();}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __rust_kos_probe_thread_start(init:*mut ThreadInit){
+    if init.is_null(){reap_loop();return;}
+    crate::sys::thread_local::key::kolibri_probe_attach();
+    body(unsafe{Box::from_raw(init)});
+    unsafe{__rust_kos_probe_tls_cleanup();}
+}
+fn reap_loop(){
+    loop{
+        let (stop,chosen)=with(|state|{
+            if state.stop{return (true,None);}
+            for (i,e) in state.slots.iter_mut().enumerate(){
+                if e.state==LIVE && gone(e.tid){
+                    e.state=REAP;
+                    return (false,Some((i,*e)));
+                }
+            }
+            (false,None)
+        });
+        if stop{return;}
+        if let Some((i,claim))=chosen{
+            unsafe{System.dealloc(crate::ptr::with_exposed_provenance_mut(claim.stack),layout(claim.len).unwrap());}
+            with(|s|{
+                let e=&mut s.slots[i];
+                debug_assert!(e.state==REAP && e.generation==claim.generation);
+                let detached=e.detached;
+                e.stack=0;
+                e.state=if detached{FREE}else{DONE};
+                RELEASED.fetch_add(1,Release);
+            });
+        }else{tick();}
+    }
+}
+fn layout(len:usize)->io::Result<Layout>{
+    Layout::from_size_align(len,16).map_err(|_|io::Error::new(io::ErrorKind::InvalidInput,"invalid stack size"))
+}
+fn launch(stack:*mut u8,len:usize,init:*mut ThreadInit)->u32{
+    let frame=unsafe{stack.add(len-16).cast::<*mut ThreadInit>()};
+    unsafe{frame.write(init);}
+    sys(51,1,__rust_kos_probe_thread_entry as *const () as u32,frame as u32)
+}
+fn reaper()->io::Result<()>{
+    with(|s|{
+        if s.stop{return Err(io::Error::other("test reaper stopped"));}
+        if s.reaper_tid!=0{return Ok(());}
+        let l=layout(REAPER_STACK)?;
+        let p=unsafe{System.alloc(l)};
+        if p.is_null(){return Err(io::Error::from(io::ErrorKind::OutOfMemory));}
+        let tid=launch(p,REAPER_STACK,crate::ptr::null_mut());
+        if (tid as i32)<=0{
+            unsafe{System.dealloc(p,l);}
+            return Err(io::Error::other("could not launch test reaper"));
+        }
+        s.reaper_stack=p.expose_provenance();
+        s.reaper_tid=tid;
+        Ok(())
+    })
+}
+
+pub struct Thread{slot:usize,generation:u32,joined:bool}
+impl Thread{
+    pub unsafe fn new(stack:usize,init:Box<ThreadInit>)->io::Result<Self>{
+        let len=stack.max(DEFAULT_MIN_STACK_SIZE).checked_add(15)
+            .ok_or_else(||io::Error::new(io::ErrorKind::InvalidInput,"stack overflow"))? & !15;
+        let l=layout(len)?;
+        reaper()?;
+        let (slot,generation)=with(|s|{
+            if s.exit_code.is_some(){return None;}
+            for (i,e) in s.slots.iter_mut().enumerate(){
+                if e.state==FREE && let Some(generation)=e.generation.checked_add(1){
+                    *e=Entry{state:START,generation,..EMPTY};
+                    return Some((i,generation));
+                }
+            }
+            None
+        }).ok_or_else(||io::Error::new(io::ErrorKind::WouldBlock,"test registry full"))?;
+        let p=unsafe{System.alloc(l)};
+        if p.is_null(){
+            with(|s|s.slots[slot].state=FREE);
+            return Err(io::Error::from(io::ErrorKind::OutOfMemory));
+        }
+        let init=Box::into_raw(init);
+        let tid=if FAIL_LAUNCH.swap(false,AcqRel){u32::MAX}else{launch(p,len,init)};
+        if (tid as i32)<=0{
+            unsafe{drop(Box::from_raw(init));System.dealloc(p,l);}
+            with(|s|s.slots[slot].state=FREE);
+            return Err(io::Error::other("failed to launch thread"));
+        }
+        with(|s|{
+            s.slots[slot]=Entry{state:LIVE,generation,tid,stack:p.expose_provenance(),len,detached:false};
+        });
+        Ok(Self{slot,generation,joined:false})
+    }
+    pub fn join(mut self){
+        loop{
+            if with(|s|{
+                let e=&mut s.slots[self.slot];
+                debug_assert!(e.generation==self.generation && !e.detached);
+                if e.state==DONE {e.state=FREE;true}else{false}
+            }){
+                self.joined=true;
+                return;
+            }
+            tick();
+        }
+    }
+}
+impl Drop for Thread{
+    fn drop(&mut self){
+        if self.joined{return;}
+        with(|s|{
+            let e=&mut s.slots[self.slot];
+            debug_assert_eq!(e.generation,self.generation);
+            if e.state==DONE{e.state=FREE;}else{e.detached=true;}
+        });
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn __rust_kos_probe_stop_reaper()->bool{
+    let v=with(|s|{
+        if s.slots.iter().any(|e|e.state!=FREE) || s.reaper_tid==0 || s.stop{return None;}
+        s.stop=true;
+        Some((s.reaper_tid,s.reaper_stack))
+    });
+    let Some((tid,stack))=v else{return false};
+    for _ in 0..250{
+        if gone(tid) {
+            unsafe{System.dealloc(crate::ptr::with_exposed_provenance_mut(stack),layout(REAPER_STACK).unwrap());}
+            return true;
+        }
+        tick();
+    }
+    false
+}
+
+// Private supervisor: all participants in this fixture cooperate. No task is forcibly killed.
+static SUPERVISED:AtomicBool=AtomicBool::new(false);
+pub(crate) fn supervised()->bool{SUPERVISED.load(Acquire)}
+fn request_exit(code:i32){with(|s|{if s.exit_code.is_none(){s.exit_code=Some(code);}});}
+fn requested()->Option<i32>{with(|s|s.exit_code)}
+#[unsafe(no_mangle)]
+pub extern "C" fn __rust_kos_probe_exit_requested()->bool{requested().is_some()}
+pub(crate) fn exit_from_worker(code:i32)->!{
+    request_exit(code);
+    // No unwinding of user stack for process::exit. The experimental table is
+    // process-owned; managed thread completion is still checked by the reaper.
+    sys(u32::MAX,0,0,0);
+    rtabort!("Kolibri exit syscall returned");
+}
+pub(crate) fn run_supervised(f:impl FnOnce()->i32+Send+'static)->Option<i32>{
+    SUPERVISED.store(true,Release);
+    let work=crate::thread::Builder::new().spawn(move||{
+        let code=f();
+        request_exit(code);
+    }).ok()?;
+    // Only the original launched task can send the authenticated final frame.
+    // Wait for every tracked live/reserved allocation before publishing it.
+    for _ in 0..350{
+        let ready=with(|s|s.exit_code.is_some() && s.slots.iter().all(|e|matches!(e.state,FREE|DONE)));
+        if ready{
+            if work.join().is_err(){return None;}
+            return if __rust_kos_probe_stop_reaper(){requested()}else{None};
+        }
+        tick();
+    }
+    None // No success/status publication for a failed shutdown.
+}

@@ -33,3 +33,17 @@ one board log and screen image per case. The tests do not alter the input ISO.
 These are raw, isolated guest threads using the unchanged SDK target. They do
 not enable `std::thread`, change defaults, prove SMP, or test panic unwinding,
 real handle exhaustion, fairness, native Cargo, or production teardown.
+
+## Disposable std integration tests
+
+`bash test/stock-thread-probes/run-experimental.sh STOCK.ISO RESULTS [LOCAL-TOOLS]`
+builds a separate test sysroot in a temporary directory. It does **not** change
+the SDK, target header, or runtime used to build regular applications.
+
+The probes cover ordinary spawn/join/detach with real TLS destructors; standard
+Mutex, RwLock, Condvar, Once and parking plus 420 lifecycle checks; an explicit
+foreign-slot sentinel (not the Newlib DLL); and cooperative, supervised main
+return and exit from a worker with status sent from the launched task.
+The experimental backend is not suitable for arbitrary applications: it has
+no stack guard, no forced termination of uncooperative tasks, no general
+cross-thread stdio broker, no mixed-runtime guarantee, and no SMP proof.

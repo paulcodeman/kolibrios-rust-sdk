@@ -1,0 +1,122 @@
+diff --git a/stdlib/library/std/src/sys/args/kolibrios.rs b/stdlib/library/std/src/sys/args/kolibrios.rs
+index 6304c06..e8deded 100644
+--- a/stdlib/library/std/src/sys/args/kolibrios.rs
++++ b/stdlib/library/std/src/sys/args/kolibrios.rs
+@@ -37,6 +37,7 @@ mod parse;
+ /// The two pointers must come from the trusted header in this running image.
+ #[unsafe(no_mangle)]
+ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsafe extern "C" fn(isize, *const *const u8) -> i32) -> i32 {
++    crate::sys::thread_local::key::kolibri_probe_attach();
+     if path.is_null() || raw.is_null() {
+         println!("KOLIBRI STARTUP: missing argv buffers");
+         return 2;
+@@ -66,6 +67,7 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
+         report_exit(2);
+         return 2;
+     };
++    let supervised=args.first().is_some_and(|a|matches!(a.as_slice(),b"supervised-normal"|b"supervised-exit"));
+     let mut storage: Vec<Vec<u8>> = Vec::new();
+     storage.push(path);
+     storage.extend(args);
+@@ -74,7 +76,16 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
+         arg.as_ptr()
+     }).collect();
+     pointers.push(crate::ptr::null());
+-    let code = unsafe { c_main(storage.len() as isize, pointers.as_ptr()) };
++    let code=if supervised {
++        let argc=storage.len() as isize;
++        let argv=pointers.as_ptr().expose_provenance();
++        let Some(code)=crate::sys::thread::run_supervised(move||unsafe{
++            c_main(argc,crate::ptr::with_exposed_provenance(argv))
++        }) else { return 125; };
++        code
++    } else {
++        unsafe { c_main(storage.len() as isize,pointers.as_ptr()) }
++    };
+     report_exit(code);
+     code
+ }
+diff --git a/stdlib/prepare.sh b/stdlib/prepare.sh
+index 5d8498e..a5b60fb 100644
+--- a/stdlib/prepare.sh
++++ b/stdlib/prepare.sh
+@@ -19,3 +19,79 @@ done < <(find "$root/library" -type f -print0)
+ 
+ patch --directory="$source_tree" -p1 --batch --forward --fuzz=0 < "$root/upstream.patch"
+ cp -R -- "$root/library/." "$source_tree/library/"
++python3 - "$source_tree/library/std/src/sys/thread_local/mod.rs" <<'PY'
++import sys
++from pathlib import Path
++p=Path(sys.argv[1])
++s=p.read_text()
++a=s.index("cfg_select! {")
++b=s.index("/// Run a callback")
++section=s[a:b]
++assert section.count('target_os = "kolibrios",')==2
++section='\n'.join(line for line in section.split('\n') if line.strip()!='target_os = "kolibrios",')
++assert section.count('any(target_os = "hermit", target_os = "xous")')==1
++section=section.replace('any(target_os = "hermit", target_os = "xous")','any(target_os = "hermit", target_os = "xous", target_os = "kolibrios")')
++assert section.count('        target_os = "xous" => {')==1
++section=section.replace('        target_os = "xous" => {','''        target_os = "kolibrios" => {
++            mod racy;
++            mod kolibrios_probe;
++            pub(super) use racy::LazyKey;
++            pub(super) use kolibrios_probe::{Key, get, set};
++            use kolibrios_probe::{create, destroy};
++            pub(crate) use kolibrios_probe::attach as kolibri_probe_attach;
++        }
++        target_os = "xous" => {''')
++p.write_text(s[:a]+section+s[b:])
++PY
++python3 - "$source_tree/library/std/src/sys/thread/mod.rs" <<'PY'
++import sys
++from pathlib import Path
++p=Path(sys.argv[1])
++s=p.read_text()
++start=s.index('    target_os = "kolibrios" => {')
++end=s.index('    _ => {',start)
++section=s[start:end]
++assert section.count('DEFAULT_MIN_STACK_SIZE, Thread,')==1
++section=section.replace('        mod kolibrios;','        mod kolibrios;\n        mod kolibrios_thread_probe;\n        pub use kolibrios_thread_probe::{DEFAULT_MIN_STACK_SIZE, Thread};')
++section=section.replace('DEFAULT_MIN_STACK_SIZE, Thread, available_parallelism,','available_parallelism,')
++p.write_text(s[:start]+section+s[end:])
++PY
++python3 - "$source_tree/library/std/src/sys/sync" <<'PY'
++import sys
++from pathlib import Path
++base=Path(sys.argv[1])
++for unit in ('mutex','condvar','once','rwlock','thread_parking'):
++    p=base/unit/'mod.rs'
++    s=p.read_text()
++    assert s.count('        target_os = "linux",')==1
++    assert 'mod futex;' in s
++    p.write_text(s.replace('        target_os = "linux",','        target_os = "linux",\n        target_os = "kolibrios",'))
++p=base/'futex/mod.rs'
++s=p.read_text()
++assert s.startswith('cfg_select! {')
++p.write_text(s.replace('cfg_select! {','''cfg_select! {
++    target_os = "kolibrios" => {
++        mod kolibrios_probe;
++        pub use kolibrios_probe::*;
++    }''',1))
++PY
++python3 - "$source_tree/library/std/src" <<'PY'
++import sys
++from pathlib import Path
++root=Path(sys.argv[1])
++p=root/'sys/thread/mod.rs'
++s=p.read_text()
++a='        pub use kolibrios_thread_probe::{DEFAULT_MIN_STACK_SIZE, Thread};'
++assert s.count(a)==1
++p.write_text(s.replace(a,a+'\n        pub(crate) use kolibrios_thread_probe::{supervised,exit_from_worker,run_supervised};'))
++p=root/'process.rs'
++s=p.read_text()
++a='pub fn exit(code: i32) -> ! {'
++assert s.count(a)==1
++p.write_text(s.replace(a,a+'''
++    #[cfg(target_os = "kolibrios")]
++    if crate::sys::thread::supervised() {
++        crate::sys::thread::exit_from_worker(code);
++    }
++'''))
++PY
