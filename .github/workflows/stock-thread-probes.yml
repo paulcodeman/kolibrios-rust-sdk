@@ -2,7 +2,7 @@ name: Check stock KolibriOS thread primitives
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/stock-thread-probes]
+    branches: [main, ci/stock-thread-probes, ci/stock-thread-lifecycle]
     paths:
       - '.github/workflows/stock-thread-probes.yml'
       - 'test/stock-thread-probes/**'

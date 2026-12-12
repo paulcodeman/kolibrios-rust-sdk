@@ -40,7 +40,7 @@ for pair in mutex:mutex condvar:condvar thread_parking:parker rwlock:rwlock once
       -e '/rustc_diagnostic_item/d' \
       "$sync/${pair%:*}/futex.rs" > "$work/raw_${pair#*:}.rs"
 done
-for name in lazy-futex deadline rw-once; do
+for name in lazy-futex deadline rw-once stack-registry command-relay; do
   cp -- "$tests/$name.rs" "$work/$name.rs"
   "$rustc" -Zunstable-options --target "$work/staged/i686-unknown-kolibrios.json" \
     --sysroot "$work/sysroot" --edition=2024 -A dead_code -C opt-level=1 \
