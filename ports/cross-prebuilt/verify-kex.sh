@@ -27,7 +27,7 @@ else
 fi
 arguments=()
 case "${KOS_KEX_CASE:-hello}" in
-  thread-lazy-futex|thread-deadline|thread-rw-once) ;;
+  thread-lazy-futex|thread-deadline|thread-rw-once|thread-stack-registry|thread-command-relay) ;;
   csv-app|native-kosld|hello|scratch-dir|root-build|app-ui|process-status|process-capture|process-stream|command-output|command-spawn|command-context|command-pipes|file-times|wall-clock) ;;
   current-dir) arguments+=(-dCURRENT_DIR=1) ;;
   current-exe) arguments+=(-dCURRENT_EXE=1) ;;

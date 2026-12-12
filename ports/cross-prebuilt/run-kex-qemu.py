@@ -17,6 +17,8 @@ guest_name, expect = {
     "thread-lazy-futex": ("HELLO.KEX", "RUST LAZY FUTEX: PASS"),
     "thread-deadline": ("HELLO.KEX", "RUST FUTEX DEADLINE: PASS"),
     "thread-rw-once": ("HELLO.KEX", "RUST SHARED RW ONCE: PASS"),
+    "thread-stack-registry": ("HELLO.KEX", "RUST STACK REGISTRY: PASS"),
+    "thread-command-relay": ("HELLO.KEX", "RUST COMMAND WORKER RELAY: PASS"),
     "root-build": ("HELLO.KEX", "KOLIBRI ROOT BUILD: PASS"),
     "csv-app": ("HELLO.KEX", "UPSTREAM CSV GUEST: PASS"),
     "scratch-dir": ("HELLO.KEX", "KOLIBRI STD SCRATCH: PASS"),

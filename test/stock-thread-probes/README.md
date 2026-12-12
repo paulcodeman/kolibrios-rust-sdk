@@ -21,6 +21,15 @@ one board log and screen image per case. The tests do not alter the input ISO.
 - **rw-once:** actual pinned RwLock and Once algorithms, readers and writers
   sharing one bucket, single initialization and explicit poison recovery.
 
+- **stack-registry:** a single reaper owns stack reclamation after the kernel
+  task stops. Covers completion before publication, injected launch failure,
+  bounded capacity, join, both detach orderings, and reuse without stale tickets.
+- **command-relay:** a worker asks the root task to run a real context-v2
+  `Command::output`. The child root forwards both streams from a bounded test
+  queue, preserving bytes past the capture credit window; exit 37 is delivered
+  only after the worker stops. A separate raw exit without status must fail.
+  The forwarding is explicit fixture logic, not a new process or thread API.
+
 These are raw, isolated guest threads using the unchanged SDK target. They do
 not enable `std::thread`, change defaults, prove SMP, or test panic unwinding,
 real handle exhaustion, fairness, native Cargo, or production teardown.
