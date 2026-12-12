@@ -63,3 +63,9 @@ short-name aliases, and symbolic-link traversal are not synthesized.
 Relative writes and permission changes are supported inside the RAM
 scratch volume. Rename and copy require a new destination; there is still
 no atomic create-new or replacement guarantee.
+
+The unstable standard `std::fs::rename_noreplace` uses the filesystem's
+non-overwriting rename on the stock RAM scratch volume (`/tmp0/1`) only.
+An occupied destination can return `AlreadyExists` without modifying either
+file. This does not implement `File::create_new` or guarantee writes on other
+volumes. The guest scratch test races two independently launched processes.

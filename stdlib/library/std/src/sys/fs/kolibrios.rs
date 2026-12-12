@@ -493,8 +493,22 @@ pub fn rename(old: &Path, new: &Path) -> io::Result<()> {
     if code == 0 { Ok(()) } else { Err(fs_error(code)) }
 }
 
-pub fn rename_noreplace(_old: &Path, _new: &Path) -> io::Result<()> {
-    unsupported()
+pub fn rename_noreplace(old: &Path, new: &Path) -> io::Result<()> {
+    let old = absolute_path(&workspace_path(old)?)?;
+    let new = crate::sys::paths::kolibri_absolute_path(new)?;
+    let relative = workspace_output(&new)?;
+    let path = absolute_path(&new)?;
+    let partition_absolute = CString::new(crate::format!("/{relative}"))
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    // The stock scratch volume serializes FAT rename and refuses an occupied
+    // target. Query attributes only after failure to classify the error; a
+    // preflight exists check cannot implement no-replace.
+    let (code, _) = unsafe { request(10, 0, partition_absolute.as_ptr().cast(), 0, &old) };
+    if code == 0 { return Ok(()); }
+    if code == 10 && query_attr(&path).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    Err(fs_error(code))
 }
 
 pub fn set_perm(p: &Path, perm: FilePermissions) -> io::Result<()> {
