@@ -14,7 +14,7 @@ index c9e3c97..399094a 100644
      let Some(parent) = COMPLETE_TO.get().filter(|p| p.capture || p.pipes & (1 << channel) != 0) else {
          for &byte in bytes {
 diff --git a/stdlib/library/std/src/sys/args/kolibrios.rs b/stdlib/library/std/src/sys/args/kolibrios.rs
-index 6304c06..98e6493 100644
+index 6304c06..10df14b 100644
 --- a/stdlib/library/std/src/sys/args/kolibrios.rs
 +++ b/stdlib/library/std/src/sys/args/kolibrios.rs
 @@ -37,6 +37,8 @@ mod parse;
@@ -30,7 +30,7 @@ index 6304c06..98e6493 100644
          report_exit(2);
          return 2;
      };
-+    let supervised=args.first().is_some_and(|a|matches!(a.as_slice(),b"supervised-normal"|b"supervised-exit"|b"supervised-streams"|b"supervised-reader-close"));
++    let supervised=args.first().is_some_and(|a|matches!(a.as_slice(),b"supervised-normal"|b"supervised-exit"|b"supervised-streams"|b"supervised-reader-close"|b"supervised-nested"));
      let mut storage: Vec<Vec<u8>> = Vec::new();
      storage.push(path);
      storage.extend(args);
@@ -54,8 +54,25 @@ index 6304c06..98e6493 100644
      report_exit(code);
      code
  }
+diff --git a/stdlib/library/std/src/sys/process/kolibrios_output.rs b/stdlib/library/std/src/sys/process/kolibrios_output.rs
+index 7616cc3..5563f05 100644
+--- a/stdlib/library/std/src/sys/process/kolibrios_output.rs
++++ b/stdlib/library/std/src/sys/process/kolibrios_output.rs
+@@ -84,6 +84,12 @@ pub(super) fn output(cmd: &mut Command) -> io::Result<(ExitStatus, Vec<u8>, Vec<
+         return Err(unsupported("KolibriOS Command::output only supports closed stdin and captured output"));
+     }
+     let (program, payload, context) = launch_args(cmd)?;
++    if crate::sys::thread::supervised()
++        && crate::os::kolibrios::process::own_pid()? != crate::sys::thread::root_process_id()
++    {
++        let captured = crate::sys::thread::submit_command(program.to_owned(), payload, context)?;
++        return Ok((ExitStatus(captured.code), captured.stdout, captured.stderr));
++    }
+     if let Some(context) = context {
+         let mut handle = WaitHandle::start(program, &payload, 3, Some(&context))?;
+         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
 diff --git a/stdlib/prepare.sh b/stdlib/prepare.sh
-index 5d8498e..0fce12f 100644
+index 5d8498e..65df534 100644
 --- a/stdlib/prepare.sh
 +++ b/stdlib/prepare.sh
 @@ -19,3 +19,84 @@ done < <(find "$root/library" -type f -print0)
@@ -126,7 +143,7 @@ index 5d8498e..0fce12f 100644
 +s=p.read_text()
 +a='        pub use kolibrios_thread_probe::{DEFAULT_MIN_STACK_SIZE, Thread};'
 +assert s.count(a)==1
-+p.write_text(s.replace(a,a+'\n        pub(crate) use kolibrios_thread_probe::{supervised,exit_from_worker,run_supervised,register_process_id,root_process_id,submit_stream};'))
++p.write_text(s.replace(a,a+'\n        pub(crate) use kolibrios_thread_probe::{supervised,exit_from_worker,run_supervised,register_process_id,root_process_id,submit_stream,submit_command};'))
 +p=root/'sys/process/unsupported.rs'
 +s=p.read_text()
 +a='crate::os::kolibrios::process::own_pid().expect("querying current PID failed")'

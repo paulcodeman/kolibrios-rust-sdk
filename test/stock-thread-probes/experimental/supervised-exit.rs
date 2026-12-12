@@ -96,6 +96,37 @@ fn main(){
             // Returning 0 here must never overwrite the requested 37.
             return;
         }
+        Some("supervised-nested")=>{
+            let exe=std::env::current_exe().unwrap();
+            let missing=Command::new("/tmp0/1/NEVER-EXISTS.KEX").output();
+            assert!(missing.is_err());
+            let writer=thread::spawn(||{
+                until(||fs::exists("/tmp0/1/NEST-BEG").unwrap());
+                io::stdout().write_all(b"outer worker stdout\n").unwrap();
+                io::stderr().write_all(b"outer worker stderr\n").unwrap();
+                fs::write("/tmp0/1/NEST-ACK",b"outer writer finished").unwrap();
+            });
+            let out=Command::new(exe).arg("nested-leaf")
+                .env("NESTED_STATE","owned-context").output().unwrap();
+            assert_eq!(out.status.code(),Some(37));
+            assert_eq!(out.stdout,stream_pattern(0));
+            assert_eq!(out.stderr,stream_pattern(17));
+            writer.join().unwrap();
+            return;
+        }
+        Some("nested-leaf")=>{
+            assert_eq!(std::env::var("NESTED_STATE").unwrap(),"owned-context");
+            fs::write("/tmp0/1/NEST-BEG",b"leaf is running").unwrap();
+            until(||fs::exists("/tmp0/1/NEST-ACK").unwrap());
+
+            // Alternate writes so both independent credit paths are exercised.
+            let (stdout,stderr)=(stream_pattern(0),stream_pattern(17));
+            for (a,b) in stdout.chunks(256).zip(stderr.chunks(256)){
+                io::stdout().write_all(a).unwrap();
+                io::stderr().write_all(b).unwrap();
+            }
+            std::process::exit(37);
+        }
         Some("supervised-streams")=>{both_streams();return;}
         Some("supervised-reader-close")=>{reader_closed();return;}
         None=>{}
@@ -124,5 +155,13 @@ fn main(){
     assert!(request!=own&&request!=pid&&gone(request));
     assert!(!gone(own));
     check_streams(&exe);
+    let out=Command::new(&exe).arg("supervised-nested")
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+        .wait_with_output().unwrap();
+    assert_eq!(out.status.code(),Some(0));
+    assert_eq!(out.stdout,b"outer worker stdout\n");
+    assert_eq!(out.stderr,b"outer worker stderr\n");
+    println!("RUST WORKER NESTED COMMAND: PASS");
+
     println!("RUST SUPERVISED PROCESS EXIT: PASS");
 }

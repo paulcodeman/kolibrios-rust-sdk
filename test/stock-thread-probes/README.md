@@ -47,11 +47,16 @@ return and exit from a worker with status sent from the launched task.
 The supervised test also runs two writers through the launch task, checks
 19,457 exact bytes on each pipe across credit replenishment, and checks that
 dropping the stdout reader returns BrokenPipe without losing stderr.
+A nested Command::output test uses an explicit launch context and a piped
+outer launch, verifies the nested status and both streams over a full credit
+window, and writes outer stdout and stderr while the nested child is live.
+A missing nested executable must fail before a later launch succeeds.
 The disposable target enables inline stack probes and disables the single-thread
 assumption. The stacks begin at raw kernel allocation boundaries rather than
 inside aligned System allocations. A worker exercises a 44 KiB frame; invalid
 stack sizes are rejected before launch.
 The experimental backend is not suitable for arbitrary applications: it has
 no recovery guarantee after hitting a kernel guard page, no forced termination
-of uncooperative tasks, no general nested Command or arbitrary stdio
-guarantees, no mixed-runtime guarantee, and no SMP proof.
+of uncooperative tasks, no generic nested spawn or arbitrary stdio
+guarantees, no mixed-runtime guarantee, and no SMP proof. The nested preview
+uses one owned capture request at a time; it does not cancel timed-out children.

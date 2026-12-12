@@ -285,6 +285,105 @@ fn drain_stream(){
     *STREAM.lock().unwrap()=StreamWork::Result(result);
 }
 
+// Only the launch task owns the IPC receiver. The worker hands over
+// owned launch data and waits for a verified child status and two EOFs.
+use crate::os::kolibrios::process::{CapturedOutput, ChildPipe, WaitHandle};
+struct CommandRequest { program:String, payload:String, context:Option<Vec<u8>> }
+enum CommandWork {
+    Idle,
+    Waiting(CommandRequest),
+    Active,
+    Result(io::Result<CapturedOutput>),
+    Closed,
+}
+static COMMAND:crate::sync::Mutex<CommandWork>=crate::sync::Mutex::new(CommandWork::Idle);
+pub(crate) fn submit_command(program:String,payload:String,context:Option<Vec<u8>>)
+    ->io::Result<CapturedOutput>
+{
+    let request=CommandRequest{program,payload,context};
+    loop{
+        {
+            let mut work=COMMAND.lock().unwrap();
+            match *work{
+                CommandWork::Idle=>{*work=CommandWork::Waiting(request);break;}
+                CommandWork::Closed=>return Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+                _=>{}
+            }
+        }
+        tick();
+    }
+    loop{
+        {
+            let mut work=COMMAND.lock().unwrap();
+            match *work{
+                CommandWork::Result(_)=>{
+                    let CommandWork::Result(result)=crate::mem::replace(&mut *work,CommandWork::Idle) else {unreachable!()};
+                    return result;
+                }
+                CommandWork::Closed=>return Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+                _=>{}
+            }
+        }
+        tick();
+    }
+}
+struct NestedCapture {
+    handle:WaitHandle,
+    pipes:[ChildPipe;2],
+    eof:[bool;2],
+    output:[Vec<u8>;2],
+}
+impl NestedCapture {
+    fn new(request:CommandRequest)->io::Result<Self>{
+        let handle=WaitHandle::start(&request.program,&request.payload,3,request.context.as_deref())?;
+        let pid=handle.id();
+        Ok(Self{handle,pipes:[ChildPipe::new(pid,0),ChildPipe::new(pid,1)],
+            eof:[false;2],output:[Vec::new(),Vec::new()]})
+    }
+    fn poll(&mut self)->io::Result<Option<CapturedOutput>>{
+        let mut bytes=[0u8;4096];
+        for i in 0..2{
+            if self.eof[i]{continue;}
+            if let Some(n)=self.pipes[i].poll_read(&mut bytes)?{
+                self.eof[i]=n==0;
+                if self.output[0].len()+self.output[1].len()+n>1024*1024{
+                    return Err(io::Error::other("nested child output exceeds capture limit"));
+                }
+                self.output[i].extend_from_slice(&bytes[..n]);
+            }
+        }
+        if self.eof==[true,true] && let Some(code)=self.handle.try_wait()? {
+            let [stdout,stderr]=crate::mem::take(&mut self.output);
+            return Ok(Some(CapturedOutput{code,stdout,stderr}));
+        }
+        Ok(None)
+    }
+}
+fn drain_command(active:&mut Option<NestedCapture>){
+    if active.is_none(){
+        let request={
+            let mut work=COMMAND.lock().unwrap();
+            if !matches!(*work,CommandWork::Waiting(_)){return;}
+            let CommandWork::Waiting(request)=crate::mem::replace(&mut *work,CommandWork::Active) else {unreachable!()};
+            request
+        };
+        match NestedCapture::new(request){
+            Ok(child)=>*active=Some(child),
+            Err(error)=>{
+                *COMMAND.lock().unwrap()=CommandWork::Result(Err(error));
+                return;
+            }
+        }
+    }
+    let result=match active.as_mut().unwrap().poll(){
+        Ok(None)=>return,
+        Ok(Some(output))=>Ok(output),
+        Err(error)=>Err(error),
+    };
+    *active=None;
+    *COMMAND.lock().unwrap()=CommandWork::Result(result);
+}
+
 pub(crate) fn run_supervised(f:impl FnOnce()->i32+Send+'static)->Option<i32>{
     SUPERVISED.store(true,Release);
     let work=crate::thread::Builder::new().spawn(move||{
@@ -293,8 +392,10 @@ pub(crate) fn run_supervised(f:impl FnOnce()->i32+Send+'static)->Option<i32>{
     }).ok()?;
     // Only the original launched task can send the authenticated final frame.
     // Wait for every tracked live/reserved allocation before publishing it.
+    let mut nested=None;
     for _ in 0..350{
         drain_stream();
+        drain_command(&mut nested);
         let ready=with(|s|s.exit_code.is_some() && s.slots.iter().all(|e|matches!(e.state,FREE|DONE)));
         if ready{
             if work.join().is_err(){return None;}
@@ -303,5 +404,6 @@ pub(crate) fn run_supervised(f:impl FnOnce()->i32+Send+'static)->Option<i32>{
         tick();
     }
     *STREAM.lock().unwrap()=StreamWork::Closed;
+    *COMMAND.lock().unwrap()=CommandWork::Closed;
     None // No success/status publication for a failed shutdown.
 }
