@@ -14,7 +14,7 @@ index c9e3c97..399094a 100644
      let Some(parent) = COMPLETE_TO.get().filter(|p| p.capture || p.pipes & (1 << channel) != 0) else {
          for &byte in bytes {
 diff --git a/stdlib/library/std/src/sys/args/kolibrios.rs b/stdlib/library/std/src/sys/args/kolibrios.rs
-index 6304c06..10df14b 100644
+index 6304c06..3f9e3a8 100644
 --- a/stdlib/library/std/src/sys/args/kolibrios.rs
 +++ b/stdlib/library/std/src/sys/args/kolibrios.rs
 @@ -37,6 +37,8 @@ mod parse;
@@ -30,7 +30,7 @@ index 6304c06..10df14b 100644
          report_exit(2);
          return 2;
      };
-+    let supervised=args.first().is_some_and(|a|matches!(a.as_slice(),b"supervised-normal"|b"supervised-exit"|b"supervised-streams"|b"supervised-reader-close"|b"supervised-nested"));
++    let supervised=args.first().is_some_and(|a|matches!(a.as_slice(),b"supervised-normal"|b"supervised-exit"|b"supervised-streams"|b"supervised-reader-close"|b"supervised-nested"|b"supervised-abrupt"|b"supervised-main-exit"));
      let mut storage: Vec<Vec<u8>> = Vec::new();
      storage.push(path);
      storage.extend(args);

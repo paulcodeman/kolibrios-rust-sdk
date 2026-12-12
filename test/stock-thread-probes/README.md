@@ -51,6 +51,11 @@ A nested Command::output test uses an explicit launch context and a piped
 outer launch, verifies the nested status and both streams over a full credit
 window, and writes outer stdout and stderr while the nested child is live.
 A missing nested executable must fail before a later launch succeeds.
+The supervisor distinguishes a managed worker completing Rust cleanup,
+explicit process exit from the application worker, and a controlled raw
+task exit with no Rust completion. The last case must never publish success.
+The tests do not force external tasks to terminate or recover other threads'
+TLS after an abnormal exit.
 The disposable target enables inline stack probes and disables the single-thread
 assumption. The stacks begin at raw kernel allocation boundaries rather than
 inside aligned System allocations. A worker exercises a 44 KiB frame; invalid

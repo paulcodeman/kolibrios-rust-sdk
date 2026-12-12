@@ -13,14 +13,16 @@ const START:u8=1;
 const LIVE:u8=2;
 const REAP:u8=3;
 const DONE:u8=4;
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum Finish{Pending,Clean,ExitRequest}
 #[derive(Clone,Copy)]
-struct Entry{ state:u8, generation:u32, tid:u32, stack:usize, detached:bool }
-const EMPTY:Entry=Entry{state:FREE,generation:0,tid:0,stack:0,detached:false};
-struct State{ slots:[Entry;CAP], reaper_tid:u32, reaper_stack:usize, stop:bool, exit_code:Option<i32> }
+struct Entry{ state:u8, generation:u32, tid:u32, stack:usize, detached:bool, finish:Finish }
+const EMPTY:Entry=Entry{state:FREE,generation:0,tid:0,stack:0,detached:false,finish:Finish::Pending};
+struct State{ slots:[Entry;CAP], reaper_tid:u32, reaper_stack:usize, stop:bool, exit_code:Option<i32>, abrupt:bool }
 struct Registry{ busy:AtomicBool, inner:UnsafeCell<State> }
 unsafe impl Sync for Registry{}
 static REG:Registry=Registry{busy:AtomicBool::new(false),inner:UnsafeCell::new(State{
-    slots:[EMPTY;CAP],reaper_tid:0,reaper_stack:0,stop:false,exit_code:None,
+    slots:[EMPTY;CAP],reaper_tid:0,reaper_stack:0,stop:false,exit_code:None,abrupt:false,
 })};
 static RELEASED:AtomicU32=AtomicU32::new(0);
 static FAIL_LAUNCH:AtomicBool=AtomicBool::new(false);
@@ -69,12 +71,28 @@ global_asm!(
 
 #[inline(never)]
 fn body(init:Box<ThreadInit>){init.init()();}
+struct WorkerInit{slot:usize,generation:u32,init:Box<ThreadInit>}
 #[unsafe(no_mangle)]
-unsafe extern "C" fn __rust_kos_probe_thread_start(init:*mut ThreadInit){
+unsafe extern "C" fn __rust_kos_probe_thread_start(init:*mut WorkerInit){
     if init.is_null(){reap_loop();return;}
+    let WorkerInit{slot,generation,init}=*unsafe{Box::from_raw(init)};
+    let tid=crate::os::kolibrios::process::own_pid().expect("querying worker task failed");
+    with(|s|{
+        let entry=&mut s.slots[slot];
+        assert_eq!(entry.generation,generation);
+        assert!(matches!(entry.state,START|LIVE));
+        assert!(entry.tid==0 || entry.tid==tid);
+        entry.tid=tid;
+    });
     crate::sys::thread_local::key::kolibri_probe_attach();
-    body(unsafe{Box::from_raw(init)});
+    body(init);
     unsafe{__rust_kos_probe_tls_cleanup();}
+    with(|s|{
+        let entry=&mut s.slots[slot];
+        assert_eq!(entry.generation,generation);
+        assert_eq!(entry.tid,tid);
+        entry.finish=Finish::Clean;
+    });
 }
 fn reap_loop(){
     loop{
@@ -97,6 +115,9 @@ fn reap_loop(){
                 let detached=e.detached;
                 e.stack=0;
                 e.state=if detached{FREE}else{DONE};
+                // Kernel task disappearance alone is not Rust completion.
+                // Never run another task's TLS destructors from the reaper.
+                s.abrupt |= claim.finish==Finish::Pending;
                 RELEASED.fetch_add(1,Release);
             });
         }else{tick();}
@@ -119,8 +140,8 @@ fn alloc_stack(len:usize)->io::Result<*mut u8>{
     Ok(crate::ptr::with_exposed_provenance_mut(raw))
 }
 fn release_stack(raw:usize){sys(68,13,raw as u32,0);}
-fn launch(stack:*mut u8,len:usize,init:*mut ThreadInit)->u32{
-    let frame=unsafe{stack.add(len-16).cast::<*mut ThreadInit>()};
+fn launch(stack:*mut u8,len:usize,init:*mut WorkerInit)->u32{
+    let frame=unsafe{stack.add(len-16).cast::<*mut WorkerInit>()};
     unsafe{frame.write(init);}
     sys(51,1,__rust_kos_probe_thread_entry as *const () as u32,frame as u32)
 }
@@ -146,7 +167,7 @@ impl Thread{
         let len=stack_size(stack.max(DEFAULT_MIN_STACK_SIZE))?;
         reaper()?;
         let (slot,generation)=with(|s|{
-            if s.exit_code.is_some(){return None;}
+            if s.exit_code.is_some() || s.abrupt{return None;}
             for (i,e) in s.slots.iter_mut().enumerate(){
                 if e.state==FREE && let Some(generation)=e.generation.checked_add(1){
                     *e=Entry{state:START,generation,..EMPTY};
@@ -162,7 +183,7 @@ impl Thread{
                 return Err(error);
             }
         };
-        let init=Box::into_raw(init);
+        let init=Box::into_raw(Box::new(WorkerInit{slot,generation,init}));
         let tid=if FAIL_LAUNCH.swap(false,AcqRel){u32::MAX}else{launch(p,len,init)};
         if (tid as i32)<=0{
             unsafe{drop(Box::from_raw(init));} release_stack(p.expose_provenance());
@@ -170,18 +191,26 @@ impl Thread{
             return Err(io::Error::other("failed to launch thread"));
         }
         with(|s|{
-            s.slots[slot]=Entry{state:LIVE,generation,tid,stack:p.expose_provenance(),detached:false};
+            let e=&mut s.slots[slot];
+            assert_eq!(e.generation,generation);
+            assert!(e.tid==0 || e.tid==tid);
+            // The worker may start/finish before the syscall return is published.
+            e.state=LIVE;
+            e.tid=tid;
+            e.stack=p.expose_provenance();
         });
         Ok(Self{slot,generation,joined:false})
     }
     pub fn join(mut self){
         loop{
-            if with(|s|{
+            let finish=with(|s|{
                 let e=&mut s.slots[self.slot];
                 debug_assert!(e.generation==self.generation && !e.detached);
-                if e.state==DONE {e.state=FREE;true}else{false}
-            }){
+                if e.state==DONE {e.state=FREE;Some(e.finish)}else{None}
+            });
+            if let Some(finish)=finish{
                 self.joined=true;
+                if finish!=Finish::Clean{rtabort!("Kolibri worker exited without Rust thread completion");}
                 return;
             }
             tick();
@@ -224,7 +253,13 @@ fn requested()->Option<i32>{with(|s|s.exit_code)}
 #[unsafe(no_mangle)]
 pub extern "C" fn __rust_kos_probe_exit_requested()->bool{requested().is_some()}
 pub(crate) fn exit_from_worker(code:i32)->!{
-    request_exit(code);
+    let tid=crate::os::kolibrios::process::own_pid().expect("querying exiting worker failed");
+    with(|s|{
+        let entry=s.slots.iter_mut().find(|e|matches!(e.state,START|LIVE) && e.tid==tid)
+            .expect("exiting task is not a managed worker");
+        entry.finish=Finish::ExitRequest;
+        if s.exit_code.is_none(){s.exit_code=Some(code);}
+    });
     // No unwinding of user stack for process::exit. The experimental table is
     // process-owned; managed thread completion is still checked by the reaper.
     sys(u32::MAX,0,0,0);
@@ -386,8 +421,10 @@ fn drain_command(active:&mut Option<NestedCapture>){
 
 pub(crate) fn run_supervised(f:impl FnOnce()->i32+Send+'static)->Option<i32>{
     SUPERVISED.store(true,Release);
+    static MAIN_RETURNED:AtomicBool=AtomicBool::new(false);
     let work=crate::thread::Builder::new().spawn(move||{
         let code=f();
+        MAIN_RETURNED.store(true,Release);
         request_exit(code);
     }).ok()?;
     // Only the original launched task can send the authenticated final frame.
@@ -396,10 +433,16 @@ pub(crate) fn run_supervised(f:impl FnOnce()->i32+Send+'static)->Option<i32>{
     for _ in 0..350{
         drain_stream();
         drain_command(&mut nested);
-        let ready=with(|s|s.exit_code.is_some() && s.slots.iter().all(|e|matches!(e.state,FREE|DONE)));
+        let (ready,abrupt)=with(|s|{
+            ((s.exit_code.is_some() || s.abrupt) && s.slots.iter().all(|e|matches!(e.state,FREE|DONE)),s.abrupt)
+        });
         if ready{
-            if work.join().is_err(){return None;}
-            return if __rust_kos_probe_stop_reaper(){requested()}else{None};
+            if abrupt || !MAIN_RETURNED.load(Acquire){
+                // If main used process::exit, it has no Rust join result.
+                // An unreported kernel exit never becomes a success status.
+                drop(work);
+            }else if work.join().is_err(){return None;}
+            return if __rust_kos_probe_stop_reaper() && !abrupt{requested()}else{None};
         }
         tick();
     }

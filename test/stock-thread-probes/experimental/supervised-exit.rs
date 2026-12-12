@@ -127,6 +127,21 @@ fn main(){
             }
             std::process::exit(37);
         }
+        Some("supervised-abrupt")=>{
+            drop(thread::spawn(||{
+                fs::write("/tmp0/1/SD-ABRUPT",ids()).unwrap();
+                // Intentionally terminate this controlled task only,
+                // without the Rust completion or process-exit handoff.
+                unsafe{__rust_kos_process_call(u32::MAX,0,0,0,0);}
+                panic!("raw task exit returned");
+            }));
+            until(||fs::exists("/tmp0/1/SD-ABRUPT").unwrap());
+            return;
+        }
+        Some("supervised-main-exit")=>{
+            fs::write("/tmp0/1/SD-MAIN-EXIT",ids()).unwrap();
+            process::exit(41);
+        }
         Some("supervised-streams")=>{both_streams();return;}
         Some("supervised-reader-close")=>{reader_closed();return;}
         None=>{}
@@ -162,6 +177,23 @@ fn main(){
     assert_eq!(out.stdout,b"outer worker stdout\n");
     assert_eq!(out.stderr,b"outer worker stderr\n");
     println!("RUST WORKER NESTED COMMAND: PASS");
+    let child=Command::new(&exe).arg("supervised-abrupt")
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let launch=child.id();
+    let error=child.wait_with_output().unwrap_err();
+    assert!(error.to_string().contains("without an unambiguous status report"),"{error}");
+    let (pid,worker)=read_ids("/tmp0/1/SD-ABRUPT");
+    assert_eq!(pid,launch);
+    assert!(worker!=pid&&worker!=own&&gone(worker));
+    let child=Command::new(&exe).arg("supervised-main-exit")
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let launch=child.id();
+    assert_eq!(child.wait_with_output().unwrap().status.code(),Some(41));
+    let (pid,worker)=read_ids("/tmp0/1/SD-MAIN-EXIT");
+    assert_eq!(pid,launch);
+    assert!(worker!=pid&&worker!=own&&gone(worker)&&!gone(own));
+    println!("RUST OWNED WORKER EXIT CLASSIFICATION: PASS");
+
 
     println!("RUST SUPERVISED PROCESS EXIT: PASS");
 }
