@@ -20,6 +20,7 @@ on:
       - 'tools/build-app.py'
       - 'test/root-build/**'
       - 'test/upstream-csv/**'
+      - 'test/stock-thread-probes/experimental/**'
       - 'ports/rustc-native/linker/**'
       - 'rust-toolchain.toml'
 concurrency:

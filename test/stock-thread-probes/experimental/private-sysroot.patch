@@ -1,5 +1,5 @@
 diff --git a/stdlib/library/std/src/sys/args/kolibrios.rs b/stdlib/library/std/src/sys/args/kolibrios.rs
-index 6304c06..e8deded 100644
+index 6304c06..3a82539 100644
 --- a/stdlib/library/std/src/sys/args/kolibrios.rs
 +++ b/stdlib/library/std/src/sys/args/kolibrios.rs
 @@ -37,6 +37,7 @@ mod parse;
@@ -18,16 +18,18 @@ index 6304c06..e8deded 100644
      let mut storage: Vec<Vec<u8>> = Vec::new();
      storage.push(path);
      storage.extend(args);
-@@ -74,7 +76,16 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
+@@ -74,7 +76,18 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
          arg.as_ptr()
      }).collect();
      pointers.push(crate::ptr::null());
 -    let code = unsafe { c_main(storage.len() as isize, pointers.as_ptr()) };
 +    let code=if supervised {
-+        let argc=storage.len() as isize;
-+        let argv=pointers.as_ptr().expose_provenance();
-+        let Some(code)=crate::sys::thread::run_supervised(move||unsafe{
-+            c_main(argc,crate::ptr::with_exposed_provenance(argv))
++        drop(pointers);
++        // Keep argv storage owned by the worker even if the supervisor times out.
++        let Some(code)=crate::sys::thread::run_supervised(move||{
++            let mut worker_argv: Vec<*const u8> = storage.iter().map(|arg| arg.as_ptr()).collect();
++            worker_argv.push(crate::ptr::null());
++            unsafe { c_main(storage.len() as isize, worker_argv.as_ptr()) }
 +        }) else { return 125; };
 +        code
 +    } else {
