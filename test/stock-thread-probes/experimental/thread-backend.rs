@@ -24,6 +24,19 @@ static REG:Registry=Registry{busy:AtomicBool::new(false),inner:UnsafeCell::new(S
 })};
 static RELEASED:AtomicU32=AtomicU32::new(0);
 static FAIL_LAUNCH:AtomicBool=AtomicBool::new(false);
+// Public process identity is the original KEX launch task, not the
+// caller's kernel TID. IPC still addresses an actual task, separately.
+static PROCESS_ID:AtomicU32=AtomicU32::new(0);
+pub(crate) fn register_process_id(){
+    let root=crate::os::kolibrios::process::own_pid().expect("querying launch task failed");
+    assert!(PROCESS_ID.compare_exchange(0,root,Release,Relaxed).is_ok());
+}
+pub(crate) fn root_process_id()->u32{
+    let id=PROCESS_ID.load(Acquire);
+    assert_ne!(id,0);
+    id
+}
+
 
 #[unsafe(no_mangle)]
 pub extern "C" fn __rust_kos_probe_fail_thread_launch(){FAIL_LAUNCH.store(true,Release);}

@@ -1,16 +1,17 @@
 diff --git a/stdlib/library/std/src/sys/args/kolibrios.rs b/stdlib/library/std/src/sys/args/kolibrios.rs
-index 6304c06..3a82539 100644
+index 6304c06..bdec621 100644
 --- a/stdlib/library/std/src/sys/args/kolibrios.rs
 +++ b/stdlib/library/std/src/sys/args/kolibrios.rs
-@@ -37,6 +37,7 @@ mod parse;
+@@ -37,6 +37,8 @@ mod parse;
  /// The two pointers must come from the trusted header in this running image.
  #[unsafe(no_mangle)]
  unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsafe extern "C" fn(isize, *const *const u8) -> i32) -> i32 {
++    crate::sys::thread::register_process_id();
 +    crate::sys::thread_local::key::kolibri_probe_attach();
      if path.is_null() || raw.is_null() {
          println!("KOLIBRI STARTUP: missing argv buffers");
          return 2;
-@@ -66,6 +67,7 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
+@@ -66,6 +68,7 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
          report_exit(2);
          return 2;
      };
@@ -18,7 +19,7 @@ index 6304c06..3a82539 100644
      let mut storage: Vec<Vec<u8>> = Vec::new();
      storage.push(path);
      storage.extend(args);
-@@ -74,7 +76,18 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
+@@ -74,7 +77,18 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
          arg.as_ptr()
      }).collect();
      pointers.push(crate::ptr::null());
@@ -39,10 +40,10 @@ index 6304c06..3a82539 100644
      code
  }
 diff --git a/stdlib/prepare.sh b/stdlib/prepare.sh
-index 5d8498e..a5b60fb 100644
+index 5d8498e..1fa992c 100644
 --- a/stdlib/prepare.sh
 +++ b/stdlib/prepare.sh
-@@ -19,3 +19,79 @@ done < <(find "$root/library" -type f -print0)
+@@ -19,3 +19,84 @@ done < <(find "$root/library" -type f -print0)
  
  patch --directory="$source_tree" -p1 --batch --forward --fuzz=0 < "$root/upstream.patch"
  cp -R -- "$root/library/." "$source_tree/library/"
@@ -110,7 +111,12 @@ index 5d8498e..a5b60fb 100644
 +s=p.read_text()
 +a='        pub use kolibrios_thread_probe::{DEFAULT_MIN_STACK_SIZE, Thread};'
 +assert s.count(a)==1
-+p.write_text(s.replace(a,a+'\n        pub(crate) use kolibrios_thread_probe::{supervised,exit_from_worker,run_supervised};'))
++p.write_text(s.replace(a,a+'\n        pub(crate) use kolibrios_thread_probe::{supervised,exit_from_worker,run_supervised,register_process_id,root_process_id};'))
++p=root/'sys/process/unsupported.rs'
++s=p.read_text()
++a='crate::os::kolibrios::process::own_pid().expect("querying current PID failed")'
++assert s.count(a)==1
++p.write_text(s.replace(a,'crate::sys::thread::root_process_id()'))
 +p=root/'process.rs'
 +s=p.read_text()
 +a='pub fn exit(code: i32) -> ! {'
