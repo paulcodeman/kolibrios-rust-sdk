@@ -14,6 +14,9 @@ case = os.environ.get("KOS_KEX_CASE", "hello")
 guest_name, expect = {
     "native-kosld": ("HELLO.KEX", "KOSLD STOCK: PASS"),
     "hello": ("HELLO.KEX", "CROSS KOLIBRI STD: PASS"),
+    "thread-lazy-futex": ("HELLO.KEX", "RUST LAZY FUTEX: PASS"),
+    "thread-deadline": ("HELLO.KEX", "RUST FUTEX DEADLINE: PASS"),
+    "thread-rw-once": ("HELLO.KEX", "RUST SHARED RW ONCE: PASS"),
     "root-build": ("HELLO.KEX", "KOLIBRI ROOT BUILD: PASS"),
     "csv-app": ("HELLO.KEX", "UPSTREAM CSV GUEST: PASS"),
     "scratch-dir": ("HELLO.KEX", "KOLIBRI STD SCRATCH: PASS"),

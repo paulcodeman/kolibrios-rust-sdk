@@ -1,0 +1,45 @@
+name: Check stock KolibriOS thread primitives
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, ci/stock-thread-probes]
+    paths:
+      - '.github/workflows/stock-thread-probes.yml'
+      - 'test/stock-thread-probes/**'
+      - 'ports/cross-prebuilt/**'
+      - 'ports/cross-std/**'
+      - 'ports/rustc-native/release/make-qemu-fixture.py'
+      - 'stdlib/**'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  guest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust and guest tools
+        run: |
+          tool=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$tool" --profile minimal --component rust-src
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fasm mtools qemu-system-x86 seabios imagemagick tesseract-ocr tesseract-ocr-eng
+      - name: Run isolated probes on stock KolibriOS
+        env:
+          KOS_CAPTURE_SECONDS: '24'
+          OMP_THREAD_LIMIT: '1'
+        run: |
+          curl -fLsS --retry 3 --max-time 180 https://builds.kolibrios.org/en_US/data/data/kolibri.iso -o stock.iso
+          sha256sum stock.iso
+          bash test/stock-thread-probes/run.sh stock.iso proof-thread
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kolibrios-thread-proof
+          path: proof-thread/
+          if-no-files-found: ignore
