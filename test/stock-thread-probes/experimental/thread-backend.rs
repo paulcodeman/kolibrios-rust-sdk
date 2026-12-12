@@ -230,6 +230,61 @@ pub(crate) fn exit_from_worker(code:i32)->!{
     sys(u32::MAX,0,0,0);
     rtabort!("Kolibri exit syscall returned");
 }
+// Preview only: one owned request is outstanding at a time. Its submitting
+// thread cannot lose the result to another writer because admission stays
+// closed until that same call consumes the result. The launch task performs
+// the kernel calls, preserving the actual IPC sender and credit mailbox.
+const STREAM_CHUNK:usize=256;
+enum StreamWork{
+    Idle,
+    Waiting{stderr:bool,len:usize,data:[u8;STREAM_CHUNK]},
+    Sending,
+    Result(io::Result<usize>),
+    Closed,
+}
+static STREAM:crate::sync::Mutex<StreamWork>=crate::sync::Mutex::new(StreamWork::Idle);
+pub(crate) fn submit_stream(stderr:bool,bytes:&[u8])->io::Result<usize>{
+    if bytes.is_empty(){return Ok(0);}
+    let len=bytes.len().min(STREAM_CHUNK);
+    let mut data=[0;STREAM_CHUNK];
+    data[..len].copy_from_slice(&bytes[..len]);
+    loop{
+        {
+            let mut work=STREAM.lock().unwrap();
+            match *work{
+                StreamWork::Idle=>{*work=StreamWork::Waiting{stderr,len,data};break;}
+                StreamWork::Closed=>return Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+                _=>{}
+            }
+        }
+        tick();
+    }
+    loop{
+        {
+            let mut work=STREAM.lock().unwrap();
+            match *work{
+                StreamWork::Result(_)=>{
+                    let StreamWork::Result(result)=crate::mem::replace(&mut *work, StreamWork::Idle) else {unreachable!()};
+                    return result;
+                }
+                StreamWork::Closed=>return Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+                _=>{}
+            }
+        }
+        tick();
+    }
+}
+fn drain_stream(){
+    let (stderr,len,data)={
+        let mut work=STREAM.lock().unwrap();
+        if !matches!(*work,StreamWork::Waiting{..}){return;}
+        let StreamWork::Waiting{stderr,len,data}=crate::mem::replace(&mut *work,StreamWork::Sending) else {unreachable!()};
+        (stderr,len,data)
+    };
+    let result=crate::os::kolibrios::process::write_stream(stderr,&data[..len]);
+    *STREAM.lock().unwrap()=StreamWork::Result(result);
+}
+
 pub(crate) fn run_supervised(f:impl FnOnce()->i32+Send+'static)->Option<i32>{
     SUPERVISED.store(true,Release);
     let work=crate::thread::Builder::new().spawn(move||{
@@ -239,6 +294,7 @@ pub(crate) fn run_supervised(f:impl FnOnce()->i32+Send+'static)->Option<i32>{
     // Only the original launched task can send the authenticated final frame.
     // Wait for every tracked live/reserved allocation before publishing it.
     for _ in 0..350{
+        drain_stream();
         let ready=with(|s|s.exit_code.is_some() && s.slots.iter().all(|e|matches!(e.state,FREE|DONE)));
         if ready{
             if work.join().is_err(){return None;}
@@ -246,5 +302,6 @@ pub(crate) fn run_supervised(f:impl FnOnce()->i32+Send+'static)->Option<i32>{
         }
         tick();
     }
+    *STREAM.lock().unwrap()=StreamWork::Closed;
     None // No success/status publication for a failed shutdown.
 }

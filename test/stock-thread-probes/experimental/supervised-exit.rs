@@ -1,4 +1,5 @@
 use std::{fs,thread};
+use std::io::{self, ErrorKind, Write};
 use std::process::{self,Command,Stdio};
 use std::sync::atomic::{AtomicU32,Ordering::*};
 use std::time::{Duration,Instant};
@@ -52,6 +53,35 @@ fn launch_peer(path:&'static str){
     }));
     until(||STARTED.load(Acquire)==1);
 }
+const STREAM_LEN:usize=19_457;
+fn stream_pattern(offset:usize)->Vec<u8>{
+    (0..STREAM_LEN).map(|i|b'!'+((i+offset)%86) as u8).collect()
+}
+fn both_streams(){
+    let stdout=thread::spawn(||io::stdout().write_all(&stream_pattern(0)).unwrap());
+    let stderr=thread::spawn(||io::stderr().write_all(&stream_pattern(17)).unwrap());
+    stdout.join().unwrap();
+    stderr.join().unwrap();
+}
+fn reader_closed(){
+    thread::spawn(||{
+        let error=io::stdout().write_all(&vec![b'x';65_536]).unwrap_err();
+        assert_eq!(error.kind(),ErrorKind::BrokenPipe);
+        io::stderr().write_all(&stream_pattern(17)).unwrap();
+    }).join().unwrap();
+}
+fn check_streams(exe:&std::path::Path){
+    for (mode,close) in [("supervised-streams",false),("supervised-reader-close",true)] {
+        let mut child=Command::new(exe).arg(mode)
+            .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        if close{drop(child.stdout.take().unwrap());}
+        let out=child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(),Some(0));
+        assert_eq!(out.stderr,stream_pattern(17));
+        if close{assert!(out.stdout.is_empty());}else{assert_eq!(out.stdout,stream_pattern(0));}
+    }
+    println!("RUST WORKER STREAM CREDIT AND CLOSE: PASS");
+}
 fn main(){
     match std::env::args().nth(1).as_deref(){
         Some("supervised-normal")=>{assert_ne!(process::id(),tid());launch_peer("/tmp0/1/SD-NORMAL");return;}
@@ -66,6 +96,8 @@ fn main(){
             // Returning 0 here must never overwrite the requested 37.
             return;
         }
+        Some("supervised-streams")=>{both_streams();return;}
+        Some("supervised-reader-close")=>{reader_closed();return;}
         None=>{}
         _=>panic!("invalid fixture mode")
     }
@@ -91,5 +123,6 @@ fn main(){
     assert_eq!(pid,child_ids[1]);
     assert!(request!=own&&request!=pid&&gone(request));
     assert!(!gone(own));
+    check_streams(&exe);
     println!("RUST SUPERVISED PROCESS EXIT: PASS");
 }

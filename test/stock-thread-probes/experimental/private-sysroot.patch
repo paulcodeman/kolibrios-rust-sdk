@@ -1,5 +1,20 @@
+diff --git a/stdlib/library/std/src/os/kolibrios/process.rs b/stdlib/library/std/src/os/kolibrios/process.rs
+index c9e3c97..399094a 100644
+--- a/stdlib/library/std/src/os/kolibrios/process.rs
++++ b/stdlib/library/std/src/os/kolibrios/process.rs
+@@ -206,6 +206,10 @@ pub(crate) fn report_exit(code: i32) {
+ }
+ 
+ pub(crate) fn write_stream(stderr: bool, bytes: &[u8]) -> io::Result<usize> {
++    if crate::sys::thread::supervised() && own_pid()? != crate::sys::thread::root_process_id() {
++        return crate::sys::thread::submit_stream(stderr,bytes);
++    }
++
+     let channel = usize::from(stderr);
+     let Some(parent) = COMPLETE_TO.get().filter(|p| p.capture || p.pipes & (1 << channel) != 0) else {
+         for &byte in bytes {
 diff --git a/stdlib/library/std/src/sys/args/kolibrios.rs b/stdlib/library/std/src/sys/args/kolibrios.rs
-index 6304c06..bdec621 100644
+index 6304c06..98e6493 100644
 --- a/stdlib/library/std/src/sys/args/kolibrios.rs
 +++ b/stdlib/library/std/src/sys/args/kolibrios.rs
 @@ -37,6 +37,8 @@ mod parse;
@@ -15,7 +30,7 @@ index 6304c06..bdec621 100644
          report_exit(2);
          return 2;
      };
-+    let supervised=args.first().is_some_and(|a|matches!(a.as_slice(),b"supervised-normal"|b"supervised-exit"));
++    let supervised=args.first().is_some_and(|a|matches!(a.as_slice(),b"supervised-normal"|b"supervised-exit"|b"supervised-streams"|b"supervised-reader-close"));
      let mut storage: Vec<Vec<u8>> = Vec::new();
      storage.push(path);
      storage.extend(args);
@@ -40,7 +55,7 @@ index 6304c06..bdec621 100644
      code
  }
 diff --git a/stdlib/prepare.sh b/stdlib/prepare.sh
-index 5d8498e..1fa992c 100644
+index 5d8498e..0fce12f 100644
 --- a/stdlib/prepare.sh
 +++ b/stdlib/prepare.sh
 @@ -19,3 +19,84 @@ done < <(find "$root/library" -type f -print0)
@@ -111,7 +126,7 @@ index 5d8498e..1fa992c 100644
 +s=p.read_text()
 +a='        pub use kolibrios_thread_probe::{DEFAULT_MIN_STACK_SIZE, Thread};'
 +assert s.count(a)==1
-+p.write_text(s.replace(a,a+'\n        pub(crate) use kolibrios_thread_probe::{supervised,exit_from_worker,run_supervised,register_process_id,root_process_id};'))
++p.write_text(s.replace(a,a+'\n        pub(crate) use kolibrios_thread_probe::{supervised,exit_from_worker,run_supervised,register_process_id,root_process_id,submit_stream};'))
 +p=root/'sys/process/unsupported.rs'
 +s=p.read_text()
 +a='crate::os::kolibrios::process::own_pid().expect("querying current PID failed")'
