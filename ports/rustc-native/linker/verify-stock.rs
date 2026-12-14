@@ -1,4 +1,4 @@
-use std::{fs, path::Path, process::Command};
+use std::{fs, io, path::Path, process::{Command, Stdio}};
 
 const LINKER: &str = "/hd0/1/KOSLD.KEX";
 const SCRIPT: &str = "/hd0/1/KEX.LD";
@@ -30,7 +30,35 @@ fn main() {
     }
     let job = format!("@{JOB}");
 
-    write_job(GOOD, OBJECT, "");
+    // Use real operands whose encoding exceeds the stock loader limit.
+    // The failed launch must not start LLD or produce an output.
+    let mut args = vec!["-o".to_owned(), GOOD.to_owned(), "-T".to_owned(), SCRIPT.to_owned()];
+    for index in 0..15 {
+        args.push("-L".to_owned());
+        args.push(format!("/hd0/1/search path {index:02}"));
+    }
+    args.push(OBJECT.to_owned());
+    assert!(args.iter().map(|arg| arg.len() + 1).sum::<usize>() > 255);
+    let oversize = Command::new(LINKER)
+        .args(&args).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().err().expect("oversize direct spawn must fail");
+    assert_eq!(oversize.kind(), io::ErrorKind::ArgumentListTooLong);
+    let oversize = Command::new(LINKER).args(&args).output().unwrap_err();
+    assert_eq!(oversize.kind(), io::ErrorKind::ArgumentListTooLong);
+    assert!(!fs::exists(GOOD).unwrap());
+
+    // Retry those exact operands through the GNU response-file path.
+    let mut response = String::new();
+    for arg in &args {
+        for c in arg.chars() {
+            if matches!(c, '\\' | ' ' | '\'' | '"') {
+                response.push('\\');
+            }
+            response.push(c);
+        }
+        response.push('\n');
+    }
+    fs::write(JOB, response).unwrap();
     let ok = Command::new(LINKER)
         .env("KOSLD_STOCK_TEST", "cooperative context")
         .arg(&job).output().unwrap();
@@ -64,5 +92,6 @@ fn main() {
     let status = Command::new(LINKER).env_clear().arg(legacy).status().unwrap();
     assert_eq!(status.code(), Some(0));
     assert_eq!(check_kex(OLD), original);
+    println!("KOSLD LONG ARGV: PASS");
     println!("KOSLD STOCK: PASS");
 }
