@@ -539,3 +539,18 @@
      _ => {
          mod unsupported;
          pub use unsupported::*;
+--- a/library/std/src/sys/net/connection/mod.rs
++++ b/library/std/src/sys/net/connection/mod.rs
+@@ -29,6 +29,12 @@
+         mod uefi;
+         pub use uefi::*;
+     }
++    target_os = "kolibrios" => {
++        mod unsupported;
++        mod kolibrios;
++        pub use unsupported::{TcpListener, TcpStream, UdpSocket};
++        pub use kolibrios::lookup_host;
++    }
+     _ => {
+         mod unsupported;
+         pub use unsupported::*;

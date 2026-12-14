@@ -23,6 +23,20 @@ The port does not implement all of Rust `std` yet. For example, directory
 removal is nonrecursive and limited to the compiler's scratch volume;
 ordinary desktop file APIs are not emulated where the OS does not support them.
 
+## Hostname resolution
+
+`std::net::ToSocketAddrs` resolves hostnames to IPv4 addresses using the
+system's `network.obj` and configured DNS server. Numeric addresses keep
+the standard Rust parser, including IPv6 literals; IPv6 DNS lookup is
+not implemented. Missing system resolver libraries return `Unsupported`.
+An empty answer and a missing name both return `NotFound`. A temporary
+resolver failure may reflect an unanswered query or a local DNS socket
+failure, and is not reported as a definite timeout.
+
+`TcpStream`, `TcpListener`, and `UdpSocket` remain unsupported. Address
+resolution alone does not make desktop networking crates or Cargo work
+on KolibriOS.
+
 ## Cooperative child processes
 
 `std::process::Command::spawn`, `status`, and `Child::try_wait` support

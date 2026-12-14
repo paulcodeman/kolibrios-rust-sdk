@@ -14,6 +14,7 @@ case = os.environ.get("KOS_KEX_CASE", "hello")
 guest_name, expect = {
     "native-kosld": ("HELLO.KEX", "KOSLD STOCK: PASS"),
     "hello": ("HELLO.KEX", "CROSS KOLIBRI STD: PASS"),
+    "dns": ("HELLO.KEX", "KOLIBRI STD DNS ANSWERS: PASS"),
     "thread-lazy-futex": ("HELLO.KEX", "RUST LAZY FUTEX: PASS"),
     "thread-deadline": ("HELLO.KEX", "RUST FUTEX DEADLINE: PASS"),
     "thread-rw-once": ("HELLO.KEX", "RUST SHARED RW ONCE: PASS"),
@@ -97,9 +98,17 @@ with tempfile.TemporaryDirectory() as tmp:
     extra = ["-usb", "-device", "usb-tablet"] if case == "app-ui" else []
     if case == "wall-clock":
         extra += ["-rtc", "base=2025-03-14T21:34:12,clock=vm"]
+    network = ["-nic", "none"]
+    if case == "dns":
+        port = int(os.environ["KOS_DNS_FIXTURE_PORT"])
+        if not 1 <= port <= 65535:
+            raise ValueError("Invalid local DNS fixture port")
+        # No SLIRP, bridge, host interface, or public DNS in this case.
+        network = ["-netdev", f"socket,id=dnstest,connect=127.0.0.1:{port}",
+                   "-device", "rtl8139,netdev=dnstest"]
     vm = sp.Popen([t/"qemu-system-i386", "-machine","pc,accel=tcg","-m","256",
                    "-bios",fixture/"qemu/usr/share/seabios/bios-256k.bin","-L",fixture/"bios",
-                   "-nic","none","-vga","std","-display","none","-boot","d",
+                   *network,"-vga","std","-display","none","-boot","d",
                    "-drive",f"file={boot},format=raw,media=cdrom,if=ide,index=2,readonly=on",
                    "-drive",f"file={disk},format=raw,if=ide,index=0",
                    "-monitor","none","-qmp","stdio", *extra], stdin=sp.PIPE,stdout=sp.PIPE,text=True,env=env)
@@ -155,6 +164,10 @@ with tempfile.TemporaryDirectory() as tmp:
         if vm.poll() is None:
             vm.terminate()
             vm.wait(timeout=10)
+    if case == "dns":
+        receipt = sp.check_output([t/"mtype", "-i", vol, "::DNSDLL.OK"])
+        assert receipt == b"stock DNS: empty, servfail, unanswered, recovery pass", receipt
+        (out/"dns-receipt.txt").write_bytes(receipt)
 sp.run(["convert",out/"guest.ppm","-crop","400x365+624+270","-resize","1200x1095",out/"guest.png"],check=True)
 shot=sp.check_output(["tesseract",out/"guest.png","stdout","--psm","6"],text=True,stderr=sp.DEVNULL,
                      env=dict(os.environ,OMP_THREAD_LIMIT="1"))

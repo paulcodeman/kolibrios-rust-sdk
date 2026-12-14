@@ -20,6 +20,7 @@ on:
       - 'tools/build-app.py'
       - 'test/root-build/**'
       - 'test/upstream-csv/**'
+      - 'test/stock-dns/**'
       - 'test/stock-thread-probes/experimental/**'
       - 'ports/rustc-native/linker/**'
       - 'rust-toolchain.toml'
@@ -184,6 +185,8 @@ jobs:
           call build.bat "CSV app sources" windows -o csv-original.exe || exit /b 1
           python test/upstream-csv/check-host.py csv-original.exe "CSV app sources" || exit /b 1
           call build.bat "CSV app sources" kolibrios --kit "SDK kit" -o result\CSV-windows.KEX || exit /b 1
+      - name: Build stock DNS guest check
+        run: python "SDK kit/compile-kex.py" test/stock-dns/guest.rs -o "result/DNS-$PLATFORM.KEX"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: cross-${{ matrix.platform }}
@@ -207,6 +210,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends fasm mtools qemu-system-x86 seabios imagemagick tesseract-ocr tesseract-ocr-eng
           curl -fLsS --retry 3 --max-time 180 https://builds.kolibrios.org/en_US/data/data/kolibri.iso -o stock.iso
           for platform in linux windows; do
+            bash test/stock-dns/run.sh "downloads/cross-$platform/DNS-$platform.KEX" \
+              stock.iso "proof-dns-$platform"
             KOS_CAPTURE_SECONDS=24 KOS_KEX_CASE=csv-app KOS_CSV_APP="downloads/cross-$platform/CSV-$platform.KEX" \
               bash ports/cross-prebuilt/verify-kex.sh "downloads/cross-$platform/CSVCHECK-$platform.KEX" \
               stock.iso "proof-csv-$platform"
