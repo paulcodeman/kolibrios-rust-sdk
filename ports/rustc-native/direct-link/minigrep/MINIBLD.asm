@@ -24,6 +24,30 @@ start:
   mov esi,cli_ok
   jmp finish
  end if
+ if defined DNS_FIXTURE
+ mov eax,ram_app
+ call stat_path
+ cmp eax,5
+ jne fail
+ mov eax,bin_args
+ ; Run the native compiler and wait for its authenticated exit frame.
+ mov eax,compiler
+ mov edx,bin_args
+ call launch_wait
+ test eax,eax
+ jnz fail
+ mov eax,ram_app
+ call stat_path
+ test eax,eax
+ jnz fail
+ mov eax,ram_app
+ mov edx,disk_app
+ xor ecx,ecx
+ call export_file
+ mov edi,good_mark
+ mov esi,success
+ jmp finish
+ else
  mov ebx,check_paths
 .check:
  mov eax,[ebx]
@@ -81,6 +105,7 @@ start:
  mov edi,missing_mark
  mov esi,missing
  jmp finish
+ end if
 fail:
  mov edi,fail_mark
  mov esi,failure
@@ -343,11 +368,23 @@ diagnostic: db 'argument 1 is not valid Unicode'
 diagnostic_end:
 end if
 lib_args: db '@/hd0/1/MINILIB.ARG',0
+if defined DNS_FIXTURE
+bin_args: db '@/hd0/1/DNSGUEST.ARG',0
+else
 bin_args: db '@/hd0/1/MINIMAIN.ARG',0
+end if
 ram_lib: db '/tmp0/1/libminigrep.rlib',0
+if defined DNS_FIXTURE
+ram_app: db '/tmp0/1/DNSGUEST.KEX',0
+else
 ram_app: db '/tmp0/1/MINIGREP.KEX',0
+end if
 disk_lib: db '/hd0/1/MINIGREP.RLB',0
+if defined DNS_FIXTURE
+disk_app: db '/hd0/1/DNSGUEST.KEX',0
+else
 disk_app: db '/hd0/1/MINIGREP.KEX',0
+end if
 done_path: db '/hd0/1/DONE.OK',0
 good_mark: db 'GOOD'
 missing_mark: db 'MISS'
@@ -364,7 +401,11 @@ args_end:
 query: db 'needle "/hd0/1/Текст с пробелами.txt"',0
 lib_ok: db 'MINI NATIVE RLIB: PASS',10,0
 app_ok: db 'MINI DIRECT KEX: PASS',10,0
+if defined DNS_FIXTURE
+success: db 'NATIVE DNS BUILD: PASS',10,0
+else
 success: db 'MINI GUEST RUN: DONE',10,0
+end if
 missing: db 'MINI DIRECT KEX: ABSENT',10,0
 failure: db 'MINI DRIVER: FAIL',10,0
 align 4

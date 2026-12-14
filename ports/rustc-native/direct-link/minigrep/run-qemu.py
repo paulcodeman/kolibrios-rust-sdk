@@ -3,7 +3,8 @@ import json, os, struct, subprocess as sp, sys, tempfile, time
 from pathlib import Path
 product,b,mbr,out=map(lambda s: Path(s).resolve(),sys.argv[1:5]); mode=sys.argv[5]
 out.mkdir()
-assert mode in ("good", "missing-crate", "driver-cli")
+assert mode in ("good", "missing-crate", "driver-cli", "dns-build")
+app_name = "DNSGUEST.KEX" if mode == "dns-build" else "MINIGREP.KEX"
 t=b/'qemu/usr/bin'
 with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ.get("KOS_TMPDIR")) as tmp:
     d=Path(tmp); boot=d/'boot.iso'; floppy=d/'boot.img'; disk=d/'disk.img'
@@ -13,7 +14,8 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
     ini_path=d/'autorun.dat'
     ini_path.write_bytes(b'\r\n'.join(x for x in ini.splitlines() if not x.startswith((b'/SYS/ESKIN',b'/SYS/TITLE.KEX'))) +
         b'\r\n/SYS/DEVELOP/BOARD "" 100\r\n/SYS/TESTLINK.KEX "" 0\r\n')
-    program=product/("CLIBLD.KEX" if mode == "driver-cli" else "MINIBLD.KEX")
+    harness = {"driver-cli": "CLIBLD.KEX", "dns-build": "DNSBLD.KEX"}.get(mode, "MINIBLD.KEX")
+    program=product/harness
     for a,v in [(ini_path,'SETTINGS/AUTORUN.DAT'),(program,'TESTLINK.KEX')]:
         sp.run([t/'mcopy','-i',floppy,'-o',a,f'::{v}'],check=True)
     boot.write_bytes(iso.replace(baseimg,floppy.read_bytes(),1)); del iso
@@ -24,7 +26,7 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
     vol=f'{disk}@@{start*512}'
     sp.run([t/'mformat','-i',vol,'-F','-T',str(sectors),'::'],check=True)
     sp.run([t/'mcopy','-s','-i',vol,'-o',*sorted(product.iterdir()),'::'],check=True)
-    for name in ("MINIGREP.KEX","MINIGREP.RLB","DONE.OK"):
+    for name in (app_name,"MINIGREP.RLB","DONE.OK"):
         assert sp.run([t/'mtype','-i',vol,'::'+name],capture_output=True).returncode, name
     if mode == "missing-crate":
         negative=d/"MINIMAIN.ARG"
@@ -56,8 +58,16 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
         send('screendump',filename=str(out/'board.ppm')); send('quit'); vm.wait(timeout=10)
     finally:
         if vm.poll() is None: vm.terminate();vm.wait(timeout=10)
-    result=sp.run([t/'mcopy','-i',vol,'::MINIGREP.KEX',out/'MINIGREP.KEX'],capture_output=True)
+    result=sp.run([t/'mcopy','-i',vol,'::'+app_name,out/app_name],capture_output=True)
     lib=sp.run([t/'mcopy','-i',vol,'::MINIGREP.RLB',out/'libminigrep.rlib'],capture_output=True)
+
+if mode == "dns-build" and outcome == b'GOOD':
+    assert result.returncode == 0, result.stderr
+    program = (out/app_name).read_bytes()
+    assert len(program) >= 36 and program[:8] == b'MENUET01'
+    assert struct.unpack_from('<I', program, 16)[0] == len(program)
+    print(f"NATIVE DNS KEX BUILT IN KOLIBRIOS: {len(program)} bytes")
+    sys.exit(0)
 
 if mode == "driver-cli" and outcome == b'GOOD':
     assert result.returncode and lib.returncode, "CLI probes must not produce build artifacts"
@@ -71,6 +81,8 @@ shot=sp.check_output(['tesseract',crop,'stdout','--psm','6'],text=True,stderr=sp
 (out/'board.txt').write_text(shot); print(shot)
 if mode == 'driver-cli':
     raise AssertionError(f"driver CLI assertions failed: {outcome!r}")
+if mode == "dns-build":
+    raise AssertionError(f"native DNS build failed: {outcome!r}")
 expected = b'MISS' if mode == "missing-crate" else b'GOOD'
 assert outcome == expected, f"guest outcome {outcome!r}, expected {expected!r}:\n{shot}"
 print(f'GUEST VERDICT: {outcome.decode("ascii")}')

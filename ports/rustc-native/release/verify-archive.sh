@@ -43,3 +43,36 @@ if [[ ${KOS_VERIFY_DRIVER_CLI:-0} == 1 ]]; then
   python3 "$root/../direct-link/minigrep/run-qemu.py" "$work/payload" "$work/fixture" \
       "$work/fixture/fat32.mbr" "$results/driver-cli" driver-cli | tee "$results/driver-cli.log"
 fi
+
+# Compile the original DNS fixture with rustc from the verified ZIP. Then run
+# only the fresh KEX in a separate guest attached to the local DNS fixture.
+if [[ ${KOS_VERIFY_NATIVE_DNS:-0} == 1 ]]; then
+  dns="$root/../../../test/stock-dns"
+  test ! -e "$work/payload/DNSGUEST.KEX"
+  cp "$dns/guest.rs" "$work/payload/DNSGUEST.RS"
+  python3 - "$work/payload" <<'PY'
+from pathlib import Path
+import sys
+
+payload = Path(sys.argv[1])
+args = (payload / "MINIMAIN.ARG").read_text()
+for old, new in (
+    ("--crate-name\nminigrep_cli\n", "--crate-name\ndns_guest\n"),
+    ("--extern\nminigrep=/tmp0/1/libminigrep.rlib\n", ""),
+    ("/hd0/1/MINIMAIN.RS\n", "/hd0/1/DNSGUEST.RS\n"),
+    ("/tmp0/1/MINIGREP.KEX\n", "/tmp0/1/DNSGUEST.KEX\n"),
+):
+    assert args.count(old) == 1, old
+    args = args.replace(old, new)
+(payload / "DNSGUEST.ARG").write_text(args)
+PY
+  fasm -dDNS_FIXTURE=1 "$root/../direct-link/minigrep/MINIBLD.asm" "$work/payload/DNSBLD.KEX"
+  python3 "$root/../direct-link/minigrep/run-qemu.py" "$work/payload" "$work/fixture" \
+      "$work/fixture/fat32.mbr" "$results/dns-build" dns-build | tee "$results/dns-build.log"
+  dns_tools=()
+  if (( $# == 4 )); then dns_tools+=("$localtools"); fi
+  bash "$dns/run.sh" "$results/dns-build/DNSGUEST.KEX" "$iso" "$results/dns-runtime" "${dns_tools[@]}" \
+      | tee "$results/dns-runtime.log"
+  sha256sum "$results/dns-build/DNSGUEST.KEX" "$results/dns-runtime/dns-receipt.txt" \
+      > "$results/dns-proof.sha256"
+fi

@@ -70,7 +70,7 @@ jobs:
       - name: Verify the exact ZIP in stock KolibriOS
         run: |
           source "$HOME/.cargo/env"
-          KOS_VERIFY_DRIVER_CLI=1 bash ports/rustc-native/release/verify-archive.sh result/kolibrios-rust-native-i686.zip stock.iso qemu-proof
+          KOS_VERIFY_DRIVER_CLI=1 KOS_VERIFY_NATIVE_DNS=1 bash ports/rustc-native/release/verify-archive.sh result/kolibrios-rust-native-i686.zip stock.iso qemu-proof
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: kolibrios-rust-native-i686
