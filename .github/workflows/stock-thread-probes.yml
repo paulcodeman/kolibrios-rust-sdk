@@ -8,6 +8,7 @@ on:
       - 'test/stock-thread-probes/**'
       - 'ports/cross-prebuilt/**'
       - 'ports/cross-std/**'
+      - 'ports/rustc-native/direct-link/minigrep/run-qemu.py'
       - 'ports/rustc-native/release/make-qemu-fixture.py'
       - 'stdlib/**'
       - 'rust-toolchain.toml'

@@ -1,6 +1,33 @@
 """Verify the unmodified Rust Book minigrep through native rustc on stock KolibriOS."""
 import json, os, struct, subprocess as sp, sys, tempfile, time
 from pathlib import Path
+def read_board(out):
+    crop = out / 'board.png'
+    sp.run(['convert', out/'board.ppm', '-crop', '400x365+624+270',
+            '-resize', '1200x1095', crop], check=True)
+    env = dict(os.environ, OMP_THREAD_LIMIT="1")
+    return sp.check_output(['tesseract', crop, 'stdout', '--psm', '6'],
+                           text=True, stderr=sp.DEVNULL, env=env)
+
+
+def good_output_visible(shot):
+    return 'Only needle wins' in shot and 'Another needle match' in shot
+
+
+def wait_for_good_board(screenshot, read):
+    # The file receipt can become visible before BOARD paints the terminal
+    # tail. Poll the live display, but never accept the receipt as output proof.
+    for attempt in range(6):
+        if attempt:
+            time.sleep(1)
+        screenshot()
+        shot = read()
+        # Do not let an observed decoy disappear in a later frame.
+        if 'must not print' in shot.lower() or good_output_visible(shot):
+            break
+    return shot
+
+
 product,b,mbr,out=map(lambda s: Path(s).resolve(),sys.argv[1:5]); mode=sys.argv[5]
 out.mkdir()
 assert mode in ("good", "missing-crate", "driver-cli", "dns-build")
@@ -44,6 +71,7 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
                 if 'error' in reply: raise RuntimeError(reply)
                 return
         raise RuntimeError(f'VM ended during {name}')
+    shot = None
     try:
         assert 'QMP' in json.loads(vm.stdout.readline())
         send('qmp_capabilities')
@@ -55,7 +83,14 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
             if probe.returncode == 0 and probe.stdout in (b'GOOD', b'MISS', b'FAIL'):
                 outcome = probe.stdout
                 break
-        send('screendump',filename=str(out/'board.ppm')); send('quit'); vm.wait(timeout=10)
+        def screenshot():
+            send('screendump', filename=str(out/'board.ppm'))
+
+        if mode == 'good' and outcome == b'GOOD':
+            shot = wait_for_good_board(screenshot, lambda: read_board(out))
+        else:
+            screenshot()
+        send('quit'); vm.wait(timeout=10)
     finally:
         if vm.poll() is None: vm.terminate();vm.wait(timeout=10)
     result=sp.run([t/'mcopy','-i',vol,'::'+app_name,out/app_name],capture_output=True)
@@ -74,10 +109,8 @@ if mode == "driver-cli" and outcome == b'GOOD':
     print("GUEST DRIVER CLI: PASS (status, streams, help, sysroot, raw Unicode, quoted Cyrillic linker operands, no overwrite and actual LLD diagnostic)")
     sys.exit(0)
 
-crop=out/'board.png'
-sp.run(['convert',out/'board.ppm','-crop','400x365+624+270','-resize','1200x1095',crop],check=True)
-ocr_env=dict(os.environ, OMP_THREAD_LIMIT="1")
-shot=sp.check_output(['tesseract',crop,'stdout','--psm','6'],text=True,stderr=sp.DEVNULL,env=ocr_env)
+if shot is None:
+    shot = read_board(out)
 (out/'board.txt').write_text(shot); print(shot)
 if mode == 'driver-cli':
     raise AssertionError(f"driver CLI assertions failed: {outcome!r}")
@@ -97,7 +130,7 @@ if mode=='good':
     assert not result.returncode and 'MINI DIRECT KEX: PASS' in shot, shot
     p=(out/'MINIGREP.KEX').read_bytes()
     assert p[:8]==b'MENUET01' and struct.unpack_from('<I',p,16)[0]==len(p)
-    assert 'Only needle wins' in shot and 'Another needle match' in shot, shot
+    assert good_output_visible(shot), shot
     # The cooperative linker writes into rustc's capture, not the debug board.
     assert 'must not print' not in shot.lower(), shot
     print(f'GUEST LINKED KEX: {len(p)} bytes')

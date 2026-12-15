@@ -14,6 +14,7 @@ on:
       - 'ports/rustc-native/release/make-qemu-fixture.py'
       - 'ports/rustc-native/direct-link/*.rs'
       - 'ports/cross-std/**'
+      - 'ports/rustc-native/direct-link/minigrep/run-qemu.py'
       - 'stdlib/**'
       - 'build.sh'
       - 'build.bat'
