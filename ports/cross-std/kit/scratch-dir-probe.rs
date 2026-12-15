@@ -15,19 +15,45 @@ fn wait_for_rename_marker(path: &str) {
     }
 }
 
+fn attempt_publish(path: &Path, target: &Path) -> bool {
+    match fs::rename_noreplace(path, target) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+        Err(error) => panic!("unexpected rename error {error}"),
+    }
+}
+
+fn stage_tree(path: &Path, payload: &[u8]) {
+    fs::create_dir(path).unwrap();
+    fs::create_dir(path.join("src")).unwrap();
+    fs::write(path.join("src/данные.txt"), payload).unwrap();
+    fs::write(path.join(".complete"), b"complete").unwrap();
+}
+
+fn check_tree(path: &Path, payload: &[u8]) {
+    assert_eq!(fs::read(path.join("src/данные.txt")).unwrap(), payload);
+    assert_eq!(fs::read(path.join(".complete")).unwrap(), b"complete");
+}
+
 fn rename_witness(side: &str) {
     assert!(matches!(side, "A" | "B"));
-    fs::write(format!("{RENAME_ROOT}/READY-{side}"), b"ready").unwrap();
+    let root = Path::new(RENAME_ROOT);
+    fs::write(root.join(format!("READY-{side}")), b"ready").unwrap();
     wait_for_rename_marker(&format!("{RENAME_ROOT}/GO"));
     for n in 0..RENAME_ATTEMPTS {
-        let path = format!("{RENAME_ROOT}/{side}{n}");
-        let target = format!("{RENAME_ROOT}/C{n}");
-        let won = match fs::rename_noreplace(path, target) {
-            Ok(()) => true,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
-            Err(error) => panic!("unexpected rename error {error}"),
-        };
-        fs::write(format!("{RENAME_ROOT}/R{side}{n}"), [u8::from(won)]).unwrap();
+        let file_won = attempt_publish(
+            &root.join(format!("{side}{n}")),
+            &root.join(format!("C{n}")),
+        );
+        let directory_won = attempt_publish(
+            &root.join(format!("DIR-{side}{n}")),
+            &root.join(format!("DIR-C{n}")),
+        );
+        fs::write(
+            root.join(format!("R{side}{n}")),
+            [u8::from(file_won), u8::from(directory_won)],
+        )
+        .unwrap();
         thread::sleep(Duration::from_millis(10));
     }
 }
@@ -38,6 +64,20 @@ fn check_rename_noreplace() {
         fs::write(format!("{RENAME_ROOT}/A{n}"), b"LEFT").unwrap();
         fs::write(format!("{RENAME_ROOT}/B{n}"), b"RIGHT").unwrap();
     }
+    let root = Path::new(RENAME_ROOT);
+    // Create each stage before launching the racers: mkdir is not exclusive.
+    for n in 0..RENAME_ATTEMPTS {
+        stage_tree(&root.join(format!("DIR-A{n}")), b"LEFT TREE");
+        stage_tree(&root.join(format!("DIR-B{n}")), b"RIGHT TREE");
+    }
+    let old_tree = root.join("KEEP-OLD-TREE");
+    let new_tree = root.join("KEEP-NEW-TREE");
+    stage_tree(&old_tree, b"ORIGINAL");
+    stage_tree(&new_tree, b"ALTERNATE");
+    assert!(!attempt_publish(&new_tree, &old_tree));
+    check_tree(&old_tree, b"ORIGINAL");
+    check_tree(&new_tree, b"ALTERNATE");
+
     let from = format!("{RENAME_ROOT}/KEEP-SRC");
     let to = format!("{RENAME_ROOT}/KEEP-DST");
     fs::write(&from, b"UNMOVED").unwrap();
@@ -62,19 +102,33 @@ fn check_rename_noreplace() {
     assert!(a.wait().unwrap().success());
     assert!(b.wait().unwrap().success());
     for n in 0..RENAME_ATTEMPTS {
-        let result = |side| fs::read(format!("{RENAME_ROOT}/R{side}{n}")).unwrap();
-        let (winner, loser, winning_bytes, losing_bytes): (_, _, &[u8], &[u8]) =
-            match (result("A").as_slice(), result("B").as_slice()) {
-                ([1], [0]) => ("A", "B", b"LEFT", b"RIGHT"),
-                ([0], [1]) => ("B", "A", b"RIGHT", b"LEFT"),
-                (x, y) => panic!("unexpected rename results {x:?}, {y:?}"),
-            };
-        assert_eq!(fs::read(format!("{RENAME_ROOT}/C{n}")).unwrap(), winning_bytes);
-        assert!(!fs::exists(format!("{RENAME_ROOT}/{winner}{n}")).unwrap());
-        assert_eq!(fs::read(format!("{RENAME_ROOT}/{loser}{n}")).unwrap(), losing_bytes);
+        let result = |side| fs::read(root.join(format!("R{side}{n}"))).unwrap();
+        let (a, b) = (result("A"), result("B"));
+        let ([a_file, a_dir], [b_file, b_dir]) = (a.as_slice(), b.as_slice()) else {
+            panic!("invalid publication result {a:?}, {b:?}");
+        };
+        let ranks = |left, right| match (left, right) {
+            (1, 0) => ("A", "B"),
+            (0, 1) => ("B", "A"),
+            (x, y) => panic!("unexpected rename results {x:?}, {y:?}"),
+        };
+        let (winner, loser) = ranks(*a_file, *b_file);
+        let value = |side| if side == "A" { b"LEFT".as_slice() } else { b"RIGHT".as_slice() };
+        assert_eq!(fs::read(root.join(format!("C{n}"))).unwrap(), value(winner));
+        assert!(!fs::exists(root.join(format!("{winner}{n}"))).unwrap());
+        assert_eq!(fs::read(root.join(format!("{loser}{n}"))).unwrap(), value(loser));
+
+        let (winner, loser) = ranks(*a_dir, *b_dir);
+        let value = |side| {
+            if side == "A" { b"LEFT TREE".as_slice() } else { b"RIGHT TREE".as_slice() }
+        };
+        check_tree(&root.join(format!("DIR-C{n}")), value(winner));
+        assert!(!fs::exists(root.join(format!("DIR-{winner}{n}"))).unwrap());
+        check_tree(&root.join(format!("DIR-{loser}{n}")), value(loser));
     }
     fs::remove_dir_all(RENAME_ROOT).unwrap();
     println!("KOLIBRI STD RENAME NO REPLACE: PASS");
+    println!("KOLIBRI STD DIRECTORY NO REPLACE: PASS");
 }
 
 fn main() -> io::Result<()> {
