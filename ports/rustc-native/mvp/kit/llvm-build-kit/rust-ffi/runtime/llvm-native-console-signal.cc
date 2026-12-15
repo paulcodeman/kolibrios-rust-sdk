@@ -25,4 +25,6 @@ bool RemoveFileOnSignal(StringRef, std::string *error) {
 }
 void DontRemoveFileOnSignal(StringRef) {}
 void RunInterruptHandlers() {}
+// KolibriOS does not show host crash dialogs. Match LLVM's Unix hook.
+void DisableSystemDialogsOnCrash() {}
 } // namespace llvm::sys

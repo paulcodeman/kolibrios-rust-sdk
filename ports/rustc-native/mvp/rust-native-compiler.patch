@@ -538,16 +538,6 @@
  
    // Since this error handler exits the process, we have to run any cleanup that
    // LLVM would run after handling the error. This might change with an LLVM
-@@ -128,7 +129,9 @@
- }
- 
- extern "C" void LLVMRustDisableSystemDialogsOnCrash() {
-+#ifndef LLVM_ON_KOLIBRIOS
-   sys::DisableSystemDialogsOnCrash();
-+#endif
- }
- 
- extern "C" char *LLVMRustGetLastError(void) {
 --- a/compiler/rustc_metadata/src/host_dylib.rs
 +++ b/compiler/rustc_metadata/src/host_dylib.rs
 @@ -9,10 +9,12 @@
