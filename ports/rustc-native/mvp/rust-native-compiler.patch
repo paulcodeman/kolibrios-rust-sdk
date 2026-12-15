@@ -635,15 +635,6 @@
  pub(crate) fn default_sysroot() -> PathBuf {
      fn default_from_rustc_driver_dll() -> Result<PathBuf, String> {
          let dll = current_dll_path()?;
---- a/compiler/rustc_span/Cargo.toml
-+++ b/compiler/rustc_span/Cargo.toml
-@@ -22,3 +22,6 @@
- tracing = "0.1"
- unicode-width = "0.2.2"
- # tidy-alphabetical-end
-+
-+[target.'cfg(target_os = "kolibrios")'.dependencies]
-+blake3 = { version = "1.5.2", features = ["pure"] }
 --- a/compiler/rustc_target/src/spec/mod.rs
 +++ b/compiler/rustc_target/src/spec/mod.rs
 @@ -1407,6 +1407,7 @@

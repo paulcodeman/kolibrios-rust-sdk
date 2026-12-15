@@ -22,5 +22,12 @@ export LLVM_STATIC_STDCPP="$K/rust-ffi/runtime/libstdc++.a"
 # Use getrandom's upstream runtime-detected hardware backend; do not make
 # RDRAND a required CPU feature for rustc or its dependencies.
 export CARGO_TARGET_I686_DRIVER_RUSTFLAGS="--cfg getrandom_backend=\"rdrand\" -C link-arg=-T$D/driver-kex.ld -C link-arg=--static -C link-arg=$K/libkolibri-math.a -C link-arg=$K/libkolibri-pure-c.a"
+# Cargo's native build selects the upstream BLAKE3 feature via rustc_span.
+# Use target rustflags for the sidecar link args: cargo rustc cannot select
+# multiple packages, and host build scripts must not use the KEX link flags.
+if [[ -n ${KOS_DRIVER_ENTRY_OBJ:-} ]]; then
+    [[ -s "$KOS_DRIVER_ENTRY_OBJ" ]] || { echo "Missing native driver entry object" >&2; exit 2; }
+    CARGO_TARGET_I686_DRIVER_RUSTFLAGS+=" -C link-arg=--error-limit=0 -C link-arg=--section-start=.text=0x10000 -C link-arg=$KOS_DRIVER_ENTRY_OBJ"
+fi
 cd "$D/upstream-rust"
-exec cargo --config "$D/native-deps/cargo-patch.toml" "${KOS_CARGO_SUBCOMMAND:-build}" --locked --manifest-path compiler/rustc/Cargo.toml --features llvm --target "$D/i686-driver.json" -Zjson-target-spec -Zbuild-std=std,panic_abort -Zbuild-std-features=compiler-builtins-mem -j 5 "$@"
+exec cargo --config "$D/native-deps/cargo-patch.toml" "${KOS_CARGO_SUBCOMMAND:-build}" --locked --manifest-path compiler/rustc/Cargo.toml -p rustc-main -p rustc_span --features llvm,blake3/pure --bin rustc-main --target "$D/i686-driver.json" -Zjson-target-spec -Zbuild-std=std,panic_abort -Zbuild-std-features=compiler-builtins-mem -j 5 "$@"

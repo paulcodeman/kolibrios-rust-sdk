@@ -15,6 +15,7 @@ on:
       - 'ports/rustc-native/direct-link/*.rs'
       - 'ports/cross-std/**'
       - 'ports/rustc-native/direct-link/minigrep/run-qemu.py'
+      - 'ports/rustc-native/mvp/rust-native-*.patch'
       - 'stdlib/**'
       - 'build.sh'
       - 'build.bat'
