@@ -90,15 +90,12 @@ bool parseCompilerJob(StringRef bytes, SmallVectorImpl<std::string> &fields) {
   return true;
 }
 
-bool parseResponseJob(StringRef bytes, SmallVectorImpl<std::string> &fields) {
-  // Parse exactly one GNU LLD response file. Do not recursively expand @files:
-  // every argument must pass the same KEX validation as a legacy job.
-  if (bytes.contains('\0'))
-    return false;
-  BumpPtrAllocator alloc;
-  StringSaver saver(alloc);
-  SmallVector<const char *, 32> argv;
-  cl::TokenizeGNUCommandLine(bytes, saver, argv);
+bool parseLinkArgs(ArrayRef<const char *> argv, SmallVectorImpl<std::string> &fields) {
+  if (argv.size() >= 2 && StringRef(argv[0]) == "-flavor") {
+    if (StringRef(argv[1]) != "gnu")
+      return false;
+    argv = argv.drop_front(2);
+  }
   if (argv.size() < 3 || argv.size() > 129)
     return false;
   fields.emplace_back(); // output is taken out of the argv sent to LLD
@@ -118,6 +115,18 @@ bool parseResponseJob(StringRef bytes, SmallVectorImpl<std::string> &fields) {
     }
   }
   return !fields[0].empty();
+}
+
+bool parseResponseJob(StringRef bytes, SmallVectorImpl<std::string> &fields) {
+  // Parse exactly one GNU LLD response file. Do not recursively expand @files:
+  // every argument must pass the same KEX validation as a legacy job.
+  if (bytes.contains('\0'))
+    return false;
+  BumpPtrAllocator alloc;
+  StringSaver saver(alloc);
+  SmallVector<const char *, 32> argv;
+  cl::TokenizeGNUCommandLine(bytes, saver, argv);
+  return parseLinkArgs(argv, fields);
 }
 
 bool validateCompilerJob(ArrayRef<std::string> fields, raw_ostream &diagnostics) {
@@ -178,23 +187,9 @@ int fail(raw_ostream &diagnostics, const char *msg) {
 }
 }
 
-// The KEX entry stub passes the loader's command-line field. This tool
-// accepts a single absolute job file path rather than invoking a shell.
-static int link_job(StringRef params, raw_ostream &diagnostics) {
-  bool response = params.consume_front("@");
-  if (!absolutePath(params))
-    return fail(diagnostics, "KOSLD: EXPECT ABSOLUTE JOB PATH");
-  SmallVector<char, 1024> job;
-  if (!readJob(params.data(), job))
-    return fail(diagnostics, "KOSLD: CANNOT READ JOB");
-  SmallVector<std::string, 8> paths;
-  StringRef lines(job.data(), job.size());
-  bool compilerJob = response || lines.consume_front("KOSLD-ARGV-1\n");
-  bool parsed = response ? parseResponseJob(lines, paths)
-                         : compilerJob ? parseCompilerJob(lines, paths)
-                                       : parseJob(lines, paths);
-  if (!parsed || (compilerJob && !validateCompilerJob(paths, diagnostics)))
-    return fail(diagnostics, "KOSLD: INVALID JOB");
+using PublishKex = bool (*)(const char *, const char *, size_t);
+static int link_parsed(ArrayRef<std::string> paths, bool compilerJob,
+                       raw_ostream &diagnostics, PublishKex publish) {
   const auto &output = paths[0];
   file_status st;
   if (status(output, st) != std::errc::no_such_file_or_directory)
@@ -217,6 +212,14 @@ static int link_job(StringRef params, raw_ostream &diagnostics) {
   if (!validKex(out.str()))
     return fail(diagnostics, "KOSLD: INVALID KEX");
 
+  if (publish) {
+    // Cooperating SDK peers use distinct staging names. The RAM-volume
+    // filesystem supplies the atomic no-replace destination rename.
+    if (!publish(output.c_str(), bytes.data(), bytes.size()))
+      return 1;
+    return 0;
+  }
+
   // This port only supports truncating creation. Recheck just before writing.
   // This is not an exclusive-create guarantee against a competing writer.
   if (status(output, st) != std::errc::no_such_file_or_directory)
@@ -230,6 +233,26 @@ static int link_job(StringRef params, raw_ostream &diagnostics) {
     return fail(diagnostics, "KOSLD: OUTPUT WRITE FAILED");
   }
   return 0;
+}
+
+// The KEX entry stub passes the loader's command-line field. This tool
+// accepts a single absolute job file path rather than invoking a shell.
+static int link_job(StringRef params, raw_ostream &diagnostics) {
+  bool response = params.consume_front("@");
+  if (!absolutePath(params))
+    return fail(diagnostics, "KOSLD: EXPECT ABSOLUTE JOB PATH");
+  SmallVector<char, 1024> job;
+  if (!readJob(params.data(), job))
+    return fail(diagnostics, "KOSLD: CANNOT READ JOB");
+  SmallVector<std::string, 8> paths;
+  StringRef lines(job.data(), job.size());
+  bool compilerJob = response || lines.consume_front("KOSLD-ARGV-1\n");
+  bool parsed = response ? parseResponseJob(lines, paths)
+                         : compilerJob ? parseCompilerJob(lines, paths)
+                                       : parseJob(lines, paths);
+  if (!parsed || (compilerJob && !validateCompilerJob(paths, diagnostics)))
+    return fail(diagnostics, "KOSLD: INVALID JOB");
+  return link_parsed(paths, compilerJob, diagnostics, nullptr);
 }
 
 // Rust's Command quotes its argument. Preserve the legacy unquoted job path
@@ -288,6 +311,28 @@ extern "C" int kosld_link_job(const char *job, EmitDiagnostic emit) {
   SmallVector<char, 256> bytes;
   raw_svector_ostream diagnostics(bytes);
   const int result = job && emit ? link_job(job, diagnostics) : 1;
+  if (!bytes.empty())
+    emit(bytes.data(), bytes.size());
+  return result;
+}
+
+// Direct argv goes through the same parser and KEX validation as a GNU job.
+extern "C" int kosld_link_args(const char *const *argv, size_t count,
+                               EmitDiagnostic emit, PublishKex publish) {
+  if (!argv || !emit || !publish || count > 131)
+    return 1;
+  SmallVector<char, 256> bytes;
+  raw_svector_ostream diagnostics(bytes);
+  SmallVector<std::string, 8> paths;
+  int result;
+  if (!parseLinkArgs(ArrayRef<const char *>(argv, count), paths) ||
+      !validateCompilerJob(paths, diagnostics)) {
+    result = fail(diagnostics, "KOSLD: INVALID JOB");
+  } else if (!StringRef(paths[0]).starts_with("/tmp0/1/")) {
+    result = fail(diagnostics, "KOSLD: DIRECT OUTPUT REQUIRES /tmp0/1");
+  } else {
+    result = link_parsed(paths, true, diagnostics, publish);
+  }
   if (!bytes.empty())
     emit(bytes.data(), bytes.size());
   return result;

@@ -85,6 +85,41 @@ fn main() {
     assert_eq!(invalid.stderr, b"KOSLD: UNSUPPORTED ARG: --kosld-invalid-option\nKOSLD: INVALID JOB\n");
     assert!(!Path::new(BAD).exists());
 
+    // The usual short argv path uses the same real LLD, without a wrapper.
+    let direct = "/tmp0/1/DIRECT.KEX";
+    let args = ["-flavor", "gnu", "-o", direct, "-T", SCRIPT, OBJECT];
+    let ok = Command::new(LINKER).env_clear().args(args).output().unwrap();
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    assert!(ok.stdout.is_empty() && ok.stderr.is_empty());
+    assert_eq!(check_kex(direct), original);
+
+    let stale = Command::new(LINKER).env_clear().args(args).output().unwrap();
+    assert_eq!(stale.status.code(), Some(1));
+    assert_eq!(stale.stderr, b"KOSLD: OUTPUT NOT AVAILABLE\n");
+    assert_eq!(check_kex(direct), original);
+
+    let bad = Command::new(LINKER).env_clear()
+        .args(["-o", BAD, "-T", SCRIPT, MISSING]).output().unwrap();
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(bad.stdout.is_empty());
+    let diag = String::from_utf8_lossy(&bad.stderr);
+    assert!(diag.contains("MISSING.O") && diag.contains("KOSLD: LINK FAILED"), "{diag}");
+    assert!(!fs::exists(BAD).unwrap());
+    let race = "/tmp0/1/RACE.KEX";
+    let args = ["-o", race, "-T", SCRIPT, OBJECT];
+    let mut left = Command::new(LINKER).env_clear().args(args).spawn().unwrap();
+    let mut right = Command::new(LINKER).env_clear().args(args).spawn().unwrap();
+    let ids = [left.id(), right.id()];
+    assert_ne!(ids[0], ids[1]);
+    let mut codes = [left.wait().unwrap().code(), right.wait().unwrap().code()];
+    codes.sort();
+    assert_eq!(codes, [Some(0), Some(1)]);
+    assert_eq!(check_kex(race), original);
+    for id in ids {
+        assert!(!fs::exists(format!("/tmp0/1/.kosld-{id:08x}.tmp")).unwrap());
+    }
+    println!("KOSLD DIRECT ARGV: PASS");
+
     // A status-only launch still takes the legacy path; this line-oriented
     // manual job keeps literal spaces/apostrophes and uses no C++ capture.
     let legacy = "/tmp0/1/old job.lst";

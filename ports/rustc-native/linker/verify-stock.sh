@@ -24,3 +24,4 @@ KOS_CAPTURE_SECONDS=60 KOS_KEX_CASE=native-kosld KOS_LINKER_FIXTURE="$work" \
     bash "$root/../../cross-prebuilt/verify-kex.sh" "$work/CHECK.KEX" "$2" "$3"
 
 grep -Fx "KOSLD LONG ARGV: PASS" "$3/board.txt"
+grep -Fx "KOSLD DIRECT ARGV: PASS" "$3/board.txt"

@@ -10,6 +10,7 @@ on:
       - 'ports/cross-std/**'
       - 'ports/rustc-native/direct-link/minigrep/run-qemu.py'
       - 'ports/rustc-native/mvp/rust-native-*.patch'
+      - 'ports/rustc-native/linker/**'
       - 'ports/rustc-native/release/make-qemu-fixture.py'
       - 'stdlib/**'
       - 'rust-toolchain.toml'
