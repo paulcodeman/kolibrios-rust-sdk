@@ -85,6 +85,18 @@ fn main() {
     assert_eq!(invalid.stderr, b"KOSLD: UNSUPPORTED ARG: --kosld-invalid-option\nKOSLD: INVALID JOB\n");
     assert!(!Path::new(BAD).exists());
 
+    // This is the outer argv built by rustc's standard LLD retry, not
+    // a bare @file (which the pre-existing cases still test).
+    let upstream = "/tmp0/1/UPSTREAM.KEX";
+    write_job(upstream, OBJECT, "");
+    let output = Command::new(LINKER)
+        .env_clear().env("LC_ALL", "C")
+        .args(["-flavor", "gnu", &job]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    assert_eq!(check_kex(upstream), original);
+    println!("KOSLD UPSTREAM RESPONSE ARGV: PASS");
+
     // The usual short argv path uses the same real LLD, without a wrapper.
     let direct = "/tmp0/1/DIRECT.KEX";
     let args = ["-flavor", "gnu", "-o", direct, "-T", SCRIPT, OBJECT];
