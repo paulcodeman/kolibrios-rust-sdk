@@ -2,7 +2,7 @@ name: Check stock KolibriOS thread primitives
 on:
   workflow_dispatch:
   push:
-    branches: [main, ci/stock-thread-probes, ci/stock-thread-lifecycle, ci/stock-thread-experimental]
+    branches: [main, ci/stock-thread-probes, ci/stock-thread-lifecycle, ci/stock-thread-experimental, ci/kolibri-direct-kosld]
     paths:
       - '.github/workflows/stock-thread-probes.yml'
       - 'test/stock-thread-probes/**'
@@ -10,6 +10,7 @@ on:
       - 'ports/cross-std/**'
       - 'ports/rustc-native/direct-link/minigrep/run-qemu.py'
       - 'ports/rustc-native/mvp/rust-native-*.patch'
+      - 'ports/rustc-native/linker/**'
       - 'ports/rustc-native/release/make-qemu-fixture.py'
       - 'stdlib/**'
       - 'rust-toolchain.toml'
