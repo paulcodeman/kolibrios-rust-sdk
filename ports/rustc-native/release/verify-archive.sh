@@ -30,6 +30,7 @@ else
   test -x /usr/bin/qemu-system-i386
   test -r /usr/share/seabios/bios-256k.bin
 fi
+fasm -dMISSING_CRATE=1 "$root/../direct-link/minigrep/MINIBLD.asm" "$work/payload/MISSBLD.KEX"
 for mode in good missing-crate; do
   python3 "$root/../direct-link/minigrep/run-qemu.py" "$work/payload" "$work/fixture" \
       "$work/fixture/fat32.mbr" "$results/$mode" "$mode" | tee "$results/$mode.log"

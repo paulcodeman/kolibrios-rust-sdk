@@ -2,6 +2,9 @@
 ; exports their fresh artifacts and starts the executable with actual args.
 use32
 org 0
+if defined DRIVER_CLI | defined MISSING_CRATE
+ CAPTURE_TEST = 1
+end if
 db 'MENUET01'
 dd 1,start,image,mem,mem,0,0
 start:
@@ -73,6 +76,9 @@ start:
  mov esi,lib_ok
  call trace
 
+ if defined MISSING_CRATE
+  mov dword [capture_mode],1
+ end if
  mov eax,compiler
  mov edx,bin_args
  call launch_wait
@@ -102,6 +108,16 @@ start:
 .absent:
  cmp dword [build_status],1
  jne fail
+ if defined MISSING_CRATE
+  ; The matching diagnostic came from the launched rustc's own stderr.
+  mov eax,80
+  mov ebx,diag_req
+  int 0x40
+  test eax,eax
+  jnz fail
+  cmp ebx,[diag_size]
+  jne fail
+ end if
  mov edi,missing_mark
  mov esi,missing
  jmp finish
@@ -165,13 +181,19 @@ launch_wait:
  loop .copy
  jmp fail
 .launch:
- if defined DRIVER_CLI
+ if defined CAPTURE_TEST
   cmp dword [capture_mode],0
   je .ordinary
   mov eax,[status_pid]
   mov [capture_pid],eax
   mov eax,[status_pid+4]
   mov [capture_pid+4],eax
+  if defined MISSING_CRATE
+   mov esi,payload
+   mov edi,capture_payload
+   mov ecx,256-(capture_payload-capture_args)
+   rep movsb
+  end if
   mov dword [launch_req+8],capture_args
   jmp .request
 .ordinary:
@@ -199,7 +221,7 @@ launch_wait:
  jnz .wait
  jmp fail
 .retired:
- if defined DRIVER_CLI
+ if defined CAPTURE_TEST
   cmp dword [capture_mode],0
   jne check_diagnostic
  end if
@@ -221,8 +243,8 @@ launch_wait:
  cmp esi,0x5354534B
  jne fail
  ret
-if defined DRIVER_CLI
-; Parse the retired child's small, captured diagnostic. A torn screenshot or
+if defined CAPTURE_TEST
+; Parse the retired child's captured diagnostic. A torn screenshot or
 ; missing stderr must not decide whether rustc handled the argument correctly.
 check_diagnostic:
  mov dword [inbox],1
@@ -282,6 +304,11 @@ check_diagnostic:
  jne fail
  cmp dword [esi+12],1
  jne fail
+ if defined MISSING_CRATE
+  mov eax,edi
+  sub eax,diag
+  mov [diag_size],eax
+ end if
  mov edx,edi
  sub edx,diagnostic_end-diagnostic
  mov ebx,diag
@@ -367,6 +394,14 @@ cli_ok: db 'UPSTREAM RAW ARGV: PASS',10,0
 diagnostic: db 'argument 1 is not valid Unicode'
 diagnostic_end:
 end if
+if defined MISSING_CRATE
+diagnostic: db 'libabsent.rlib'
+diagnostic_end:
+diag_req: dd 2,0,0
+diag_size: dd 0
+          dd diag,3,diag_path
+diag_path: db '/hd0/1/MISSING.ERR',0
+end if
 lib_args: db '@/hd0/1/MINILIB.ARG',0
 if defined DNS_FIXTURE
 bin_args: db '@/hd0/1/DNSGUEST.ARG',0
@@ -390,9 +425,14 @@ good_mark: db 'GOOD'
 missing_mark: db 'MISS'
 fail_mark: db 'FAIL'
 hex: db '0123456789abcdef'
-if defined DRIVER_CLI
+if defined CAPTURE_TEST
 capture_args: db '--capture-status='
-capture_pid: db '00000000 ',0xFF,0
+capture_pid: db '00000000 '
+ if defined MISSING_CRATE
+capture_payload: times (256-($-capture_args)) db 0
+ else
+ db 0xFF,0
+ end if
 end if
 status_args: db '--status='
 status_pid: db '00000000 '
@@ -410,16 +450,16 @@ missing: db 'MINI DIRECT KEX: ABSENT',10,0
 failure: db 'MINI DRIVER: FAIL',10,0
 align 4
 inbox: dd 0,8
-if defined DRIVER_CLI
+if defined CAPTURE_TEST
         times 1022 dd 0
 else
         times 62 dd 0
 end if
 inbox_end:
 image:
-if defined DRIVER_CLI
+if defined CAPTURE_TEST
 capture_mode: rd 1
-diag: rb 256
+diag: rb 2048
 diag_end:
 end if
 build_status: rd 1

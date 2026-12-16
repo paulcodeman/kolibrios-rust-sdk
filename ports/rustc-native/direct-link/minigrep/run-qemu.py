@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
     ini_path=d/'autorun.dat'
     ini_path.write_bytes(b'\r\n'.join(x for x in ini.splitlines() if not x.startswith((b'/SYS/ESKIN',b'/SYS/TITLE.KEX'))) +
         b'\r\n/SYS/DEVELOP/BOARD "" 100\r\n/SYS/TESTLINK.KEX "" 0\r\n')
-    harness = {"driver-cli": "CLIBLD.KEX", "dns-build": "DNSBLD.KEX"}.get(mode, "MINIBLD.KEX")
+    harness = {"driver-cli": "CLIBLD.KEX", "dns-build": "DNSBLD.KEX", "missing-crate": "MISSBLD.KEX"}.get(mode, "MINIBLD.KEX")
     program=product/harness
     for a,v in [(ini_path,'SETTINGS/AUTORUN.DAT'),(program,'TESTLINK.KEX')]:
         sp.run([t/'mcopy','-i',floppy,'-o',a,f'::{v}'],check=True)
@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
     vol=f'{disk}@@{start*512}'
     sp.run([t/'mformat','-i',vol,'-F','-T',str(sectors),'::'],check=True)
     sp.run([t/'mcopy','-s','-i',vol,'-o',*sorted(product.iterdir()),'::'],check=True)
-    for name in (app_name,"MINIGREP.RLB","DONE.OK"):
+    for name in (app_name,"MINIGREP.RLB","DONE.OK","ARCHIVE.OK","MISSING.ERR"):
         assert sp.run([t/'mtype','-i',vol,'::'+name],capture_output=True).returncode, name
     if mode == "missing-crate":
         negative=d/"MINIMAIN.ARG"
@@ -96,6 +96,18 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
     result=sp.run([t/'mcopy','-i',vol,'::'+app_name,out/app_name],capture_output=True)
     lib=sp.run([t/'mcopy','-i',vol,'::MINIGREP.RLB',out/'libminigrep.rlib'],capture_output=True)
 
+    if mode == "missing-crate" and outcome == b'MISS':
+        stderr = sp.check_output([t/'mtype','-i',vol,'::MISSING.ERR'])
+        assert b'libabsent.rlib' in stderr and b'extern location' in stderr, stderr
+        (out/'missing-stderr.txt').write_bytes(stderr)
+        print("GUEST MISSING CRATE STDERR: PASS")
+
+    if mode == "driver-cli" and outcome == b'GOOD':
+        receipt = sp.check_output([t/'mtype','-i',vol,'::ARCHIVE.OK'])
+        assert receipt == b'GUEST ARCHIVE PUBLICATION: PASS\n', receipt
+        (out/'archive-receipt.txt').write_bytes(receipt)
+        print(receipt.decode("ascii").strip())
+
 if mode == "dns-build" and outcome == b'GOOD':
     assert result.returncode == 0, result.stderr
     program = (out/app_name).read_bytes()
@@ -119,7 +131,9 @@ if mode == "dns-build":
 expected = b'MISS' if mode == "missing-crate" else b'GOOD'
 assert outcome == expected, f"guest outcome {outcome!r}, expected {expected!r}:\n{shot}"
 print(f'GUEST VERDICT: {outcome.decode("ascii")}')
-assert not lib.returncode and 'MINI NATIVE RLIB: PASS' in shot, shot
+assert not lib.returncode, lib.stderr
+if mode == 'good':
+    assert 'MINI NATIVE RLIB: PASS' in shot, shot
 archive=(out/'libminigrep.rlib').read_bytes()
 assert archive.startswith(b'!<arch>\n')
 assert len(archive)>36
@@ -136,5 +150,4 @@ if mode=='good':
     print(f'GUEST LINKED KEX: {len(p)} bytes')
 else:
     assert result.returncode, 'negative build produced an executable'
-    assert 'libabsent.rlib' in shot or 'extern location' in shot, shot
     print('GUEST LINKED KEX: absent')

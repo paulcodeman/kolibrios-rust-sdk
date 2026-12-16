@@ -34,14 +34,22 @@ filename containing spaces.
 
 Run the staged `run-qemu.py` with its `product` directory, the stock ISO
 fixture directory, a FAT32 MBR fixture, a fresh results directory, and
-`good` or `missing-crate`. The latter changes only the consumer's response
-file to point at a nonexistent archive. The test requires a fresh library
-but no executable in that case. The runner reads a four-byte outcome
-from the isolated guest disk: `GOOD` means the compiler and application
-returned zero, `MISS` means the library built but the consumer returned
-one and produced no KEX, and `FAIL` is unexpected. The board remains a
-source of diagnostics, not the source of the outcome. Use disposable,
-separate boots and allow several minutes under QEMU TCG.
+`good` or `missing-crate`. For a standalone negative run, first assemble the
+capture harness into the staged product:
+
+```sh
+fasm -dMISSING_CRATE=1 ports/rustc-native/direct-link/minigrep/MINIBLD.asm /tmp/native-minigrep/product/MISSBLD.KEX
+```
+
+The archive verifier assembles this harness automatically, outside the ZIP.
+The negative run points the consumer at a nonexistent archive and requires a
+fresh library, no executable, and the missing-library diagnostic from the
+actual compiler child's stderr. The runner reads a four-byte outcome and the
+diagnostic file from the isolated guest disk. `GOOD` means the compiler and
+application returned zero; `MISS` means the library built but the consumer
+returned one with the expected diagnostic and no KEX. `FAIL` is unexpected.
+The negative verification does not depend on the debug board being visible.
+Use separate disposable boots and allow several minutes under QEMU TCG.
 
 This shows native compilation and linkage between two unmodified Rust
 crates. It does not install Cargo or establish support for arbitrary

@@ -72,6 +72,12 @@ File timestamps use full years where the filesystem provides them.
 | Serial codegen and LLVM host changes | Reuse existing portable compiler paths where possible and keep OS-specific dependencies in the platform runtime | Runtime threading/TLS/synchronization and LLVM's host needs have independent tests; unsupported features fail explicitly. |
 | mmap, libc types and dynamic loading | Use portable buffered reads where appropriate; use real platform support for mapping or dynamic loading and generic C ABI types where equivalent | Semantics and ABI are verified; no dummy success or fake memory mapping is exposed to applications. |
 
+The packaged-compiler guest test starts two native archive builds for the same
+destination and requires one winner. A subsequent build must leave the
+winning bytes untouched, a missing input must leave no new archive, and a
+fresh KEX must link against the winner and return its value. This tests
+archive publication, not atomic `File::create_new` in the shared runtime.
+
 The JSON target, KEX packaging and KolibriOS `std` implementations are platform
 support, not per-program workarounds. An upstream target and upstream support
 for native host tools are separate milestones. When a prerequisite is missing
