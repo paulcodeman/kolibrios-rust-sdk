@@ -1,24 +1,6 @@
-diff --git a/compiler/rustc_codegen_ssa/src/back/link.rs b/compiler/rustc_codegen_ssa/src/back/link.rs
-index 1ce6421..75a05e2 100644
 --- a/compiler/rustc_codegen_ssa/src/back/link.rs
 +++ b/compiler/rustc_codegen_ssa/src/back/link.rs
-@@ -2139,6 +2139,15 @@ fn exec_linker(
-     flavor: LinkerFlavor,
-     tmpdir: &Path,
- ) -> io::Result<Output> {
-+    #[cfg(target_os = "kolibrios")]
-+    if sess.target.os == Os::Kolibrios {
-+        if !matches!(flavor, LinkerFlavor::Gnu(Cc::No, Lld::Yes)) {
-+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "KOSLD requires ld.lld flavor"));
-+        }
-+        return super::kolibri_link::run(cmd, out_filename, tmpdir, |arg| {
-+            Escape { arg, is_like_msvc: false, escape_gnu_quotes: true }.to_string()
-+        });
-+    }
-     // When attempting to spawn the linker we run a risk of blowing out the
-     // size limits for spawning a new process with respect to the arguments
-     // we pass on the command line.
-@@ -2175,6 +2184,7 @@ fn exec_linker(
+@@ -2175,6 +2175,7 @@
                  // С/С++ compilers use Posix-style escaping (except clang-cl, which we do not use).
                  is_like_msvc: sess.target.is_like_msvc
                      || (cfg!(windows) && flavor.uses_lld() && !flavor.uses_cc()),
@@ -26,7 +8,16 @@ index 1ce6421..75a05e2 100644
              }
              .to_string(),
          );
-@@ -2248,6 +2258,7 @@ fn exec_linker(
+@@ -2241,13 +2242,14 @@
+     }
+ 
+     #[cfg(not(any(unix, windows)))]
+-    fn command_line_too_big(_: &io::Error) -> bool {
+-        false
++    fn command_line_too_big(err: &io::Error) -> bool {
++        err.kind() == io::ErrorKind::ArgumentListTooLong
+     }
+ 
      struct Escape<'a> {
          arg: &'a str,
          is_like_msvc: bool,
@@ -34,7 +25,7 @@ index 1ce6421..75a05e2 100644
      }
  
      impl<'a> fmt::Display for Escape<'a> {
-@@ -2282,6 +2293,7 @@ fn exec_linker(
+@@ -2282,6 +2284,7 @@
                  for c in self.arg.chars() {
                      match c {
                          '\\' | ' ' => write!(f, "\\{c}")?,
@@ -42,121 +33,3 @@ index 1ce6421..75a05e2 100644
                          c => write!(f, "{c}")?,
                      }
                  }
-diff --git a/compiler/rustc_codegen_ssa/src/back/mod.rs b/compiler/rustc_codegen_ssa/src/back/mod.rs
-index 5d7c318..a557bf5 100644
---- a/compiler/rustc_codegen_ssa/src/back/mod.rs
-+++ b/compiler/rustc_codegen_ssa/src/back/mod.rs
-@@ -6,6 +6,8 @@ pub mod apple;
- pub mod archive;
- pub(crate) mod command;
- pub mod link;
-+#[cfg(target_os = "kolibrios")]
-+mod kolibri_link;
- pub(crate) mod linker;
- pub mod lto;
- pub mod metadata;
-diff --git a/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs b/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
-new file mode 100644
-index 0000000..189fac5
---- /dev/null
-+++ b/compiler/rustc_codegen_ssa/src/back/kolibri_link.rs
-@@ -0,0 +1,99 @@
-+//! Bridge for an explicit KOSLD.KEX, not a generic process status API.
-+use std::fs;
-+use std::io::{self, ErrorKind};
-+use std::path::Path;
-+use std::process::{Command as StdCommand, Output};
-+
-+use super::command::Command;
-+
-+fn invalid(message: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
-+    io::Error::new(ErrorKind::InvalidInput, message)
-+}
-+
-+fn path(p: &Path) -> io::Result<&str> {
-+    let path = p.to_str().ok_or_else(|| invalid("KOSLD requires UTF-8 paths"))?;
-+    if !path.starts_with('/') || path.bytes().any(|b| b < 32 || b == 127) {
-+        return Err(invalid("KOSLD requires absolute paths without control characters"));
-+    }
-+    Ok(path)
-+}
-+
-+fn check_absent(p: &Path) -> io::Result<()> {
-+    if fs::exists(p)? {
-+        return Err(io::Error::new(ErrorKind::AlreadyExists, "KOSLD output already exists"));
-+    }
-+    Ok(())
-+}
-+
-+pub(super) fn run(
-+    cmd: &Command,
-+    output: &Path,
-+    tmpdir: &Path,
-+    escape: impl Fn(&str) -> String,
-+) -> io::Result<Output> {
-+    let built = cmd.command();
-+    let executable = Path::new(built.get_program());
-+    if !executable
-+        .file_name()
-+        .and_then(|s| s.to_str())
-+        .is_some_and(|s| s.eq_ignore_ascii_case("kosld.kex"))
-+    {
-+        return Err(invalid("native linking requires -C linker=/absolute/path/KOSLD.KEX"));
-+    }
-+    let final_path = path(output)?;
-+    if !final_path.starts_with("/tmp0/1/")
-+        || !output.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("kex"))
-+    {
-+        return Err(invalid("native link output must be a fresh absolute /tmp0/1/*.kex path"));
-+    }
-+    check_absent(output)?;
-+    let job = tmpdir.join("linker-arguments");
-+    let staged = tmpdir.join("KOSLD.KEX");
-+    check_absent(&job)?;
-+    check_absent(&staged)?;
-+    let mut contents = String::new();
-+    let mut push = |arg: &str| {
-+        contents.push_str(&escape(arg));
-+        contents.push('\n');
-+    };
-+    let mut args = cmd.get_args().iter();
-+    let mut outputs = 0;
-+
-+    while let Some(arg) = args.next() {
-+        let arg = arg.to_str().ok_or_else(|| invalid("KOSLD requires UTF-8 arguments"))?;
-+        if arg.is_empty() || arg.bytes().any(|b| b < 32 || b == 127) {
-+            return Err(invalid("KOSLD cannot encode empty or multiline arguments"));
-+        }
-+        if arg == "-o" {
-+            if args.next().is_none_or(|p| Path::new(p) != output) {
-+                return Err(invalid("unexpected -o target in KOSLD command"));
-+            }
-+            outputs += 1;
-+            push("-o");
-+            push(path(&staged)?);
-+            continue;
-+        }
-+        push(arg);
-+    }
-+    if outputs != 1 || contents.len() > 16 * 1024 {
-+        return Err(invalid("KOSLD link job must have one output and fit in 16 KiB"));
-+    }
-+    fs::write(&job, contents)?;
-+    // A cleared environment selects std's bounded cooperative capture. On
-+    // transport failure the child may still be live; leave its private files
-+    // alone. The native driver's fatal path exits without unwinding.
-+    let linked = StdCommand::new(path(executable)?)
-+        .env_clear()
-+        .arg(format!("@{}", path(&job)?))
-+        .output()?;
-+    let _ = fs::remove_file(&job);
-+    if !linked.status.success() {
-+        let _ = fs::remove_file(&staged);
-+        return Ok(linked);
-+    }
-+    if let Err(e) = fs::rename(&staged, output) {
-+        let _ = fs::remove_file(&staged);
-+        return Err(e);
-+    }
-+    Ok(linked)
-+}

@@ -7,7 +7,11 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 unsafe extern "C" {
-    fn kosld_link_job(job: *const c_char, emit: extern "C" fn(*const c_char, usize)) -> c_int;
+    fn kosld_link_job(
+        job: *const c_char,
+        emit: extern "C" fn(*const c_char, usize),
+        publish: extern "C" fn(*const c_char, *const c_char, usize) -> bool,
+    ) -> c_int;
     fn kosld_link_args(
         argv: *const *const c_char,
         count: usize,
@@ -62,7 +66,7 @@ fn main() -> ExitCode {
     // SAFETY: all arguments are NUL-terminated and remain live through the
     // synchronous call. The pointer vector contains exactly argv.len() entries.
     let code = match args.as_slice() {
-        [job] => unsafe { kosld_link_job(job.as_ptr(), emit_diagnostic) },
+        [job] => unsafe { kosld_link_job(job.as_ptr(), emit_diagnostic, publish) },
         [] => {
             eprintln!("KOSLD: EXPECT JOB PATH OR LINKER ARGUMENTS");
             return ExitCode::FAILURE;
