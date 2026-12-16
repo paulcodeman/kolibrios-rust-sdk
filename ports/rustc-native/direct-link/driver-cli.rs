@@ -1,25 +1,35 @@
 //! Exercise the standard compiler driver in a real guest through Command.
 use std::{fs, path::Path, process::Command};
 
+fn phase(name: &str) { let _ = std::fs::write("/hd0/1/CLIPHASE.TXT", name); }
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let _ = std::fs::write("/hd0/1/CLIERR.TXT", info.to_string());
+    }));
+    phase("started");
+
     const RUSTC: &str = "/hd0/1/RUSTC.KEX";
 
+    phase("before-version");
     let version = Command::new(RUSTC).arg("--version").output().unwrap();
     assert_eq!(version.status.code(), Some(0));
     assert!(version.stderr.is_empty());
     assert!(String::from_utf8(version.stdout).unwrap().starts_with("rustc 1."));
 
+    phase("before-usage");
     let usage = Command::new(RUSTC).output().unwrap();
     assert_eq!(usage.status.code(), Some(0));
     assert!(usage.stderr.is_empty());
     let usage = String::from_utf8(usage.stdout).unwrap();
     assert!(usage.lines().any(|line| line.starts_with("Usage: rustc")));
 
+    phase("before-error");
     let error = Command::new(RUSTC).arg("--definitely-not-a-rustc-option").output().unwrap();
     assert_eq!(error.status.code(), Some(1));
     assert!(error.stdout.is_empty());
     assert!(String::from_utf8(error.stderr).unwrap().contains("Unrecognized option"));
 
+    phase("before-root");
     let root = Command::new(RUSTC).arg("--print=sysroot").current_dir("/tmp0/1").output().unwrap();
     assert_eq!(root.status.code(), Some(0));
     assert!(root.stderr.is_empty());
@@ -58,6 +68,7 @@ fn main() {
     args.splice(source_index..source_index, search.iter().map(String::as_str));
     const ARGFILE: &str = "/tmp0/1/LINKERR.ARG";
     fs::write(ARGFILE, args.join("\n")).unwrap();
+    phase("before-linked");
     let linked = Command::new(RUSTC).arg(format!("@{ARGFILE}")).output().unwrap();
     assert_eq!(linked.status.code(), Some(0), "{linked:?}");
     assert!(linked.stdout.is_empty() && linked.stderr.is_empty());
@@ -67,6 +78,7 @@ fn main() {
 
     // Repeat the same rustc invocation with its output still on disk.
     // KOSLD must reject it without changing the existing executable.
+    phase("before-repeat");
     let repeat = Command::new(RUSTC).arg(format!("@{ARGFILE}")).output().unwrap();
     assert_eq!(repeat.status.code(), Some(1), "{repeat:?}");
     assert!(repeat.stdout.is_empty());
@@ -77,6 +89,7 @@ fn main() {
     *args.last_mut().unwrap() = OUTPUT;
     args.push(&missing_arg);
     fs::write(ARGFILE, args.join("\n")).unwrap();
+    phase("before-link");
     let link = Command::new(RUSTC).arg(format!("@{ARGFILE}")).output().unwrap();
     assert_eq!(link.status.code(), Some(1));
     assert!(link.stdout.is_empty());
@@ -85,8 +98,11 @@ fn main() {
     assert!(diagnostic.contains("KOSLD: LINK FAILED"), "{diagnostic}");
     assert!(!Path::new(OUTPUT).exists());
     println!("UPSTREAM LINKER RESPONSE: PASS");
+    phase("archive");
     verify_archive_publication(RUSTC);
+    phase("fatal-codegen");
     verify_fatal_codegen(RUSTC);
+    phase("driver-cli-complete");
     println!("UPSTREAM DRIVER CLI: PASS");
 }
 
@@ -125,6 +141,7 @@ fn verify_archive_publication(rustc: &str) {
             input, "-o", output])
     };
 
+    phase("archive-spawn");
     let mut left = archive("/tmp0/1/ARC-A.ARG", A, ARCHIVE).spawn().unwrap();
     let mut right = archive("/tmp0/1/ARC-B.ARG", B, ARCHIVE).spawn().unwrap();
     let codes = (left.wait().unwrap().code(), right.wait().unwrap().code());
@@ -133,17 +150,21 @@ fn verify_archive_publication(rustc: &str) {
         (Some(1), Some(0)) => 33,
         _ => panic!("expected exactly one archive publisher, got {codes:?}"),
     };
+    phase("archive-race-complete");
     let winning_archive = fs::read(ARCHIVE).unwrap();
     assert!(winning_archive.starts_with(b"!<arch>\n"));
 
+    phase("archive-overwrite-negative");
     let repeat = archive("/tmp0/1/ARC-OLD.ARG", if expected == 22 { B } else { A }, ARCHIVE)
         .output().unwrap();
     assert_eq!(repeat.status.code(), Some(1));
     assert_eq!(fs::read(ARCHIVE).unwrap(), winning_archive);
+    phase("archive-missing-negative");
     let absent = archive("/tmp0/1/ARC-MISS.ARG", MISSING, ABSENT).output().unwrap();
     assert_eq!(absent.status.code(), Some(1));
     assert!(!Path::new(ABSENT).exists());
 
+    phase("archive-link-winner");
     fs::write(APP, "fn main() { std::process::exit(archive_probe::winner()); }\n").unwrap();
     let extern_arg = format!("archive_probe={ARCHIVE}");
     let linked = command("/tmp0/1/ARC-APP.ARG", &[
@@ -188,6 +209,7 @@ fn verify_fatal_codegen(rustc: &str) {
         fs::write(&argfile, args.join("\n")).unwrap();
         let mut command = Command::new(rustc);
         command.arg(format!("@{argfile}"));
+        phase(file);
         let output = if piped {
             command.stdout(Stdio::piped()).stderr(Stdio::piped())
                 .spawn().unwrap().wait_with_output().unwrap()

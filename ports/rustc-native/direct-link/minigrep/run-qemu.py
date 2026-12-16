@@ -102,6 +102,18 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
         (out/'missing-stderr.txt').write_bytes(stderr)
         print("GUEST MISSING CRATE STDERR: PASS")
 
+    if mode == "driver-cli" and outcome != b'GOOD':
+        # Capture available evidence before the temporary disk is deleted.
+        for guest_name, local_name in (
+            ("CLIPHASE.TXT", "driver-cli-phase.txt"),
+            ("CLIERR.TXT", "driver-cli-panic.txt"),
+            ("ARCHIVE.OK", "archive-receipt.txt"),
+            ("LLVM.OK", "native-llvm-fatal-receipt.txt"),
+        ):
+            probe = sp.run([t/'mtype', '-i', vol, '::'+guest_name], capture_output=True)
+            if probe.returncode == 0:
+                (out/local_name).write_bytes(probe.stdout)
+
     if mode == "driver-cli" and outcome == b'GOOD':
         receipt = sp.check_output([t/'mtype','-i',vol,'::ARCHIVE.OK'])
         assert receipt == b'GUEST ARCHIVE PUBLICATION: PASS\n', receipt
