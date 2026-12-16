@@ -528,16 +528,45 @@
  pub(crate) fn run_in_thread_pool_with_globals<F: FnOnce(CurrentGcx) -> R + Send, R: Send>(
 --- a/compiler/rustc_llvm/llvm-wrapper/RustWrapper.cpp
 +++ b/compiler/rustc_llvm/llvm-wrapper/RustWrapper.cpp
-@@ -90,7 +90,8 @@
+@@ -81,6 +81,11 @@
+ 
+ static LLVM_THREAD_LOCAL char *LastError;
+ 
++#ifdef LLVM_ON_KOLIBRIOS
++extern "C" void kolibri_rustc_fatal_write(const void *, size_t);
++extern "C" [[noreturn]] void kolibri_rustc_fatal_exit(int);
++#endif
++
+ // Custom error handler for fatal LLVM errors.
+ //
+ // Notably it exits the process with code 101, unlike LLVM's default of 1.
+@@ -90,7 +95,14 @@
    // we developed crater and other tools which only expose logs, not error
    // codes. Use a more greppable prefix that will still match the "LLVM ERROR:"
    // prefix.
--  std::cerr << "rustc-LLVM ERROR: " << Reason << std::endl;
-+  errs() << "rustc-LLVM ERROR: " << Reason << '\n';
-+  errs().flush();
++#ifdef LLVM_ON_KOLIBRIOS
++  constexpr char Prefix[] = "rustc-LLVM ERROR: ";
++  kolibri_rustc_fatal_write(Prefix, sizeof(Prefix) - 1);
++  kolibri_rustc_fatal_write(Reason, strlen(Reason));
++  kolibri_rustc_fatal_write("\n", 1);
++#else
+   std::cerr << "rustc-LLVM ERROR: " << Reason << std::endl;
++#endif
  
    // Since this error handler exits the process, we have to run any cleanup that
    // LLVM would run after handling the error. This might change with an LLVM
+@@ -105,7 +117,11 @@
+   // We might even find it useful for generating less artifacts.
+   sys::RunInterruptHandlers();
+ 
++#ifdef LLVM_ON_KOLIBRIOS
++  kolibri_rustc_fatal_exit(101);
++#else
+   exit(101);
++#endif
+ }
+ 
+ // Custom error handler for bad-alloc LLVM errors.
 --- a/compiler/rustc_metadata/src/host_dylib.rs
 +++ b/compiler/rustc_metadata/src/host_dylib.rs
 @@ -9,10 +9,12 @@

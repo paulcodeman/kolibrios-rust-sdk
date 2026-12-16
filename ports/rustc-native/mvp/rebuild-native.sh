@@ -68,7 +68,7 @@ bash prepare-extra-gnu.sh
   cd "$D/native-gnu-cxx"
   I="$PWD/sysroot/usr/include/x86_64-linux-gnu"
   flags=(-m32 -march=i686 -fno-stack-protector -fno-pic -fno-pie -ffunction-sections -fdata-sections -Os -DNDEBUG -isystem "$I" -isystem /usr/include/x86_64-linux-gnu -isystem /usr/include/x86_64-linux-gnu/c++/14)
-  gcc "${flags[@]}" -ffreestanding -std=gnu11 -fno-builtin -c kos-{error,exit,console,format}.c
+  gcc "${flags[@]}" -ffreestanding -std=gnu11 -fno-builtin -c kos-{error,exit,console,format,rustc-diagnostic}.c
   g++ "${flags[@]}" -std=c++17 -fno-exceptions -fno-rtti -fno-builtin -D__constinit= -c c++11-{system_error,string-inst,cow-stdexcept,functexcept}.cc kos-cxx.cc
   g++ "${flags[@]}" -std=c++17 -fno-exceptions -fno-rtti -fno-builtin -D_GLIBCXX_USE_CXX11_ABI=0 -c c++11-string-inst.cc -o cow-string-inst.o
 )
