@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
     vol=f'{disk}@@{start*512}'
     sp.run([t/'mformat','-i',vol,'-F','-T',str(sectors),'::'],check=True)
     sp.run([t/'mcopy','-s','-i',vol,'-o',*sorted(product.iterdir()),'::'],check=True)
-    for name in (app_name,"MINIGREP.RLB","DONE.OK"):
+    for name in (app_name,"MINIGREP.RLB","DONE.OK","ARCHIVE.OK"):
         assert sp.run([t/'mtype','-i',vol,'::'+name],capture_output=True).returncode, name
     if mode == "missing-crate":
         negative=d/"MINIMAIN.ARG"
@@ -95,6 +95,12 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
         if vm.poll() is None: vm.terminate();vm.wait(timeout=10)
     result=sp.run([t/'mcopy','-i',vol,'::'+app_name,out/app_name],capture_output=True)
     lib=sp.run([t/'mcopy','-i',vol,'::MINIGREP.RLB',out/'libminigrep.rlib'],capture_output=True)
+
+    if mode == "driver-cli" and outcome == b'GOOD':
+        receipt = sp.check_output([t/'mtype','-i',vol,'::ARCHIVE.OK'])
+        assert receipt == b'GUEST ARCHIVE PUBLICATION: PASS\n', receipt
+        (out/'archive-receipt.txt').write_bytes(receipt)
+        print(receipt.decode("ascii").strip())
 
 if mode == "dns-build" and outcome == b'GOOD':
     assert result.returncode == 0, result.stderr

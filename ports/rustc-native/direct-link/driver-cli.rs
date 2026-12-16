@@ -85,5 +85,74 @@ fn main() {
     assert!(diagnostic.contains("KOSLD: LINK FAILED"), "{diagnostic}");
     assert!(!Path::new(OUTPUT).exists());
     println!("UPSTREAM LINKER RESPONSE: PASS");
+    verify_archive_publication(RUSTC);
     println!("UPSTREAM DRIVER CLI: PASS");
+}
+
+fn verify_archive_publication(rustc: &str) {
+    const A: &str = "/tmp0/1/ARCHIVE-A.RS";
+    const B: &str = "/tmp0/1/ARCHIVE-B.RS";
+    const MISSING: &str = "/tmp0/1/ARCHIVE-NOT-THERE.RS";
+    const ARCHIVE: &str = "/tmp0/1/libarchive_probe.rlib";
+    const ABSENT: &str = "/tmp0/1/libabsent_archive_probe.rlib";
+    const APP: &str = "/tmp0/1/ARCHIVE-APP.RS";
+    const KEX: &str = "/tmp0/1/ARCHIVE-APP.KEX";
+    const RECEIPT: &str = "/hd0/1/ARCHIVE.OK";
+    for path in [A, B, MISSING, ARCHIVE, ABSENT, APP, KEX, RECEIPT] {
+        assert!(!Path::new(path).exists(), "unexpected prior fixture: {path}");
+    }
+
+    fs::write(A, "pub fn winner() -> i32 { 22 }\n").unwrap();
+    fs::write(B, "pub fn winner() -> i32 { 33 }\n").unwrap();
+    let common = [
+        "-Zunstable-options", "-Zcodegen-backend=llvm",
+        "--target", "/hd0/1/i686-unknown-kolibrios.json",
+        "--sysroot", "/hd0/1/SYSROOT", "--edition=2024",
+        "-Copt-level=1", "-Ccodegen-units=1", "-Clto=off", "-Cembed-bitcode=no",
+    ];
+    let command = |argfile: &str, extra: &[&str]| {
+        let args = common.into_iter().chain(extra.iter().copied()).collect::<Vec<_>>();
+        fs::write(argfile, args.join("\n")).unwrap();
+        let mut cmd = Command::new(rustc);
+        cmd.arg(format!("@{argfile}"));
+        // Select the SDK process context even when stdio is inherited.
+        cmd.env("KOS_ARCHIVE_REGRESSION", "1");
+        cmd
+    };
+    let archive = |argfile, input, output| {
+        command(argfile, &["--crate-type=rlib", "--crate-name", "archive_probe",
+            input, "-o", output])
+    };
+
+    let mut left = archive("/tmp0/1/ARC-A.ARG", A, ARCHIVE).spawn().unwrap();
+    let mut right = archive("/tmp0/1/ARC-B.ARG", B, ARCHIVE).spawn().unwrap();
+    let codes = (left.wait().unwrap().code(), right.wait().unwrap().code());
+    let expected = match codes {
+        (Some(0), Some(1)) => 22,
+        (Some(1), Some(0)) => 33,
+        _ => panic!("expected exactly one archive publisher, got {codes:?}"),
+    };
+    let winning_archive = fs::read(ARCHIVE).unwrap();
+    assert!(winning_archive.starts_with(b"!<arch>\n"));
+
+    let repeat = archive("/tmp0/1/ARC-OLD.ARG", if expected == 22 { B } else { A }, ARCHIVE)
+        .output().unwrap();
+    assert_eq!(repeat.status.code(), Some(1));
+    assert_eq!(fs::read(ARCHIVE).unwrap(), winning_archive);
+    let absent = archive("/tmp0/1/ARC-MISS.ARG", MISSING, ABSENT).output().unwrap();
+    assert_eq!(absent.status.code(), Some(1));
+    assert!(!Path::new(ABSENT).exists());
+
+    fs::write(APP, "fn main() { std::process::exit(archive_probe::winner()); }\n").unwrap();
+    let extern_arg = format!("archive_probe={ARCHIVE}");
+    let linked = command("/tmp0/1/ARC-APP.ARG", &[
+        "--crate-name", "archive_consumer", "--extern", &extern_arg,
+        "--emit=link", "-Clinker-flavor=ld.lld", "-Clinker=/hd0/1/KOSLD.KEX",
+        "-Clink-arg=-T/hd0/1/RUSTAPP.LD", "-Clink-arg=/hd0/1/ENTRY.O", APP, "-o", KEX,
+    ]).output().unwrap();
+    assert_eq!(linked.status.code(), Some(0), "{linked:?}");
+    assert!(fs::read(KEX).unwrap().starts_with(b"MENUET01"));
+    assert_eq!(Command::new(KEX).output().unwrap().status.code(), Some(expected));
+    // The host checks these exact bytes from the guest disk, not a screenshot.
+    fs::write(RECEIPT, b"GUEST ARCHIVE PUBLICATION: PASS\n").unwrap();
 }
