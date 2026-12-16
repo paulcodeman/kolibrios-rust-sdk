@@ -47,6 +47,44 @@ struct Transmitter {
 }
 static COMPLETE_TO: OnceLock<Parent> = OnceLock::new();
 static STREAM_FAILED: AtomicBool = AtomicBool::new(false);
+// Native C tool glue is inactive while the entry stub runs constructors or
+// startup is negotiating process context. Set only immediately around C main.
+static NATIVE_C_READY: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_native_c_ready(ready: bool) {
+    NATIVE_C_READY.store(ready, Ordering::Release);
+}
+
+// False means the caller should use its original raw BOARD path. If an
+// owned stream fails, never replay the already transmitted prefix to BOARD.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn __rust_kos_llvm_error_write(buf: *const u8, len: usize) -> bool {
+    if !NATIVE_C_READY.load(Ordering::Acquire)
+        || !COMPLETE_TO.get().is_some_and(|p| p.capture || p.pipes & 2 != 0)
+    {
+        return false;
+    }
+    if len == 0 || buf.is_null() || len > isize::MAX as usize {
+        return true;
+    }
+    // C owns the immutable buffer until this synchronous write returns.
+    let mut bytes = unsafe { crate::slice::from_raw_parts(buf, len) };
+    while !bytes.is_empty() {
+        match write_stream(true, bytes) {
+            Ok(n) if n != 0 => bytes = &bytes[n..],
+            _ => break,
+        }
+    }
+    true
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn __rust_kos_llvm_report_exit(code: i32) {
+    if NATIVE_C_READY.swap(false, Ordering::AcqRel) {
+        report_exit(code);
+    }
+}
+
 
 // Preserve callee-saved x86 registers around the kernel interrupt.
 global_asm!(
