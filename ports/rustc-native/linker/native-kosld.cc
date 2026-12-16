@@ -237,7 +237,8 @@ static int link_parsed(ArrayRef<std::string> paths, bool compilerJob,
 
 // The KEX entry stub passes the loader's command-line field. This tool
 // accepts a single absolute job file path rather than invoking a shell.
-static int link_job(StringRef params, raw_ostream &diagnostics) {
+static int link_job(StringRef params, raw_ostream &diagnostics,
+                    PublishKex publish = nullptr) {
   bool response = params.consume_front("@");
   if (!absolutePath(params))
     return fail(diagnostics, "KOSLD: EXPECT ABSOLUTE JOB PATH");
@@ -252,7 +253,12 @@ static int link_job(StringRef params, raw_ostream &diagnostics) {
                                        : parseJob(lines, paths);
   if (!parsed || (compilerJob && !validateCompilerJob(paths, diagnostics)))
     return fail(diagnostics, "KOSLD: INVALID JOB");
-  return link_parsed(paths, compilerJob, diagnostics, nullptr);
+  // Ordinary cooperative response files use the same validated no-replace
+  // RAM-volume publication as direct argv. Manual and status-only jobs
+  // retain their separate one-path behavior.
+  if (response && publish && !StringRef(paths[0]).starts_with("/tmp0/1/"))
+    return fail(diagnostics, "KOSLD: RESPONSE OUTPUT REQUIRES /tmp0/1");
+  return link_parsed(paths, compilerJob, diagnostics, response ? publish : nullptr);
 }
 
 // Rust's Command quotes its argument. Preserve the legacy unquoted job path
@@ -307,10 +313,11 @@ extern "C" int check_data(const char *params) {
 // The cooperative entry owns argument decoding and exit reporting. Keep KEX
 // validation and LLD diagnostics common to it and the legacy manual entry.
 using EmitDiagnostic = void (*)(const char *, size_t);
-extern "C" int kosld_link_job(const char *job, EmitDiagnostic emit) {
+extern "C" int kosld_link_job(const char *job, EmitDiagnostic emit,
+                              PublishKex publish) {
   SmallVector<char, 256> bytes;
   raw_svector_ostream diagnostics(bytes);
-  const int result = job && emit ? link_job(job, diagnostics) : 1;
+  const int result = job && emit && publish ? link_job(job, diagnostics, publish) : 1;
   if (!bytes.empty())
     emit(bytes.data(), bytes.size());
   return result;

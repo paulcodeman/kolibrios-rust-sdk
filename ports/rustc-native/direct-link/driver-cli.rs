@@ -50,6 +50,12 @@ fn main() {
         "-Clinker=/hd0/1/KOSLD.KEX", "-Clink-arg=-T/hd0/1/RUSTAPP.LD",
         &entry_arg, SOURCE, "-o", LINKED,
     ];
+    // They add real linker arguments beyond the 255-byte loader limit,
+    // so the normal rustc launcher must retry via a GNU response file.
+    let search: Vec<_> = (0..16).map(|i| format!("-Clink-arg=-L/tmp0/1/Длинный путь {i:02}")).collect();
+    assert!(search.iter().map(|arg| arg.strip_prefix("-Clink-arg=").unwrap().len()).sum::<usize>() > 255);
+    let source_index = args.len() - 3;
+    args.splice(source_index..source_index, search.iter().map(String::as_str));
     const ARGFILE: &str = "/tmp0/1/LINKERR.ARG";
     fs::write(ARGFILE, args.join("\n")).unwrap();
     let linked = Command::new(RUSTC).arg(format!("@{ARGFILE}")).output().unwrap();
@@ -60,12 +66,12 @@ fn main() {
     assert_eq!(Command::new(LINKED).output().unwrap().status.code(), Some(0));
 
     // Repeat the same rustc invocation with its output still on disk.
-    // The bridge must reject it without changing the existing executable.
+    // KOSLD must reject it without changing the existing executable.
     let repeat = Command::new(RUSTC).arg(format!("@{ARGFILE}")).output().unwrap();
     assert_eq!(repeat.status.code(), Some(1), "{repeat:?}");
     assert!(repeat.stdout.is_empty());
     let diagnostic = String::from_utf8_lossy(&repeat.stderr);
-    assert!(diagnostic.contains("KOSLD output already exists"), "{diagnostic}");
+    assert!(diagnostic.contains("KOSLD: OUTPUT NOT AVAILABLE"), "{diagnostic}");
     assert_eq!(fs::read(LINKED).unwrap(), image);
 
     *args.last_mut().unwrap() = OUTPUT;
@@ -78,5 +84,6 @@ fn main() {
     assert!(diagnostic.contains(&format!("cannot open {MISSING}")), "{diagnostic}");
     assert!(diagnostic.contains("KOSLD: LINK FAILED"), "{diagnostic}");
     assert!(!Path::new(OUTPUT).exists());
+    println!("UPSTREAM LINKER RESPONSE: PASS");
     println!("UPSTREAM DRIVER CLI: PASS");
 }

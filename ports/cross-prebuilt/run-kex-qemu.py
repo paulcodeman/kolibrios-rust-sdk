@@ -40,6 +40,13 @@ guest_name, expect = {
     "process-status": ("HELLO.KEX", "KOLIBRI PROCESS STATUS: PASS"),
     "wall-clock": ("HELLO.KEX", "KOLIBRI WALL CLOCK: PASS"),
 }[case]
+kosld_expected = (
+    b"KOSLD UPSTREAM RESPONSE ARGV: PASS\n"
+    b"KOSLD DIRECT ARGV: PASS\n"
+    b"KOSLD LONG ARGV: PASS\n"
+    b"KOSLD STOCK: PASS\n"
+)
+kosld_receipt = None
 with tempfile.TemporaryDirectory() as tmp:
     d = Path(tmp)
     floppy, boot, disk = d / "boot.img", d / "boot.iso", d / "disk.img"
@@ -106,11 +113,16 @@ with tempfile.TemporaryDirectory() as tmp:
         # No SLIRP, bridge, host interface, or public DNS in this case.
         network = ["-netdev", f"socket,id=dnstest,connect=127.0.0.1:{port}",
                    "-device", "rtl8139,netdev=dnstest"]
+    disk_cache = ",cache=directsync" if case == "native-kosld" else ""
+    if case == "native-kosld":
+        # The disk was just formatted and only fixture inputs were copied.
+        stale = sp.run([t/"mtype", "-i", vol, "::KOSLD.OK"], capture_output=True)
+        assert stale.returncode != 0, "pre-existing KOSLD receipt"
     vm = sp.Popen([t/"qemu-system-i386", "-machine","pc,accel=tcg","-m","256",
                    "-bios",fixture/"qemu/usr/share/seabios/bios-256k.bin","-L",fixture/"bios",
                    *network,"-vga","std","-display","none","-boot","d",
                    "-drive",f"file={boot},format=raw,media=cdrom,if=ide,index=2,readonly=on",
-                   "-drive",f"file={disk},format=raw,if=ide,index=0",
+                   "-drive",f"file={disk},format=raw,if=ide,index=0{disk_cache}",
                    "-monitor","none","-qmp","stdio", *extra], stdin=sp.PIPE,stdout=sp.PIPE,text=True,env=env)
     def send(command, **args):
         vm.stdin.write(json.dumps({"execute":command,"id":command,"arguments":args})+"\n")
@@ -124,7 +136,16 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         assert "QMP" in json.loads(vm.stdout.readline())
         send("qmp_capabilities")
-        time.sleep(int(os.environ.get("KOS_CAPTURE_SECONDS", "18")))
+        capture_seconds = int(os.environ.get("KOS_CAPTURE_SECONDS", "18"))
+        if case == "native-kosld":
+            deadline = time.monotonic() + capture_seconds
+            while time.monotonic() < deadline:
+                probe = sp.run([t/"mtype", "-i", vol, "::KOSLD.OK"], capture_output=True)
+                if probe.returncode == 0 and probe.stdout == kosld_expected:
+                    break
+                time.sleep(0.5)
+        else:
+            time.sleep(capture_seconds)
         if case == "app-ui":
             def key(code):
                 send("send-key", keys=[{"type": "qcode", "data": code}])
@@ -164,6 +185,11 @@ with tempfile.TemporaryDirectory() as tmp:
         if vm.poll() is None:
             vm.terminate()
             vm.wait(timeout=10)
+    if case == "native-kosld":
+        probe = sp.run([t/"mtype", "-i", vol, "::KOSLD.OK"], capture_output=True)
+        if probe.returncode == 0:
+            kosld_receipt = probe.stdout
+            (out/"kosld-receipt.txt").write_bytes(kosld_receipt)
     if case == "dns":
         receipt = sp.check_output([t/"mtype", "-i", vol, "::DNSDLL.OK"])
         assert receipt == b"stock DNS: empty, servfail, unanswered, recovery pass", receipt
@@ -173,4 +199,8 @@ shot=sp.check_output(["tesseract",out/"guest.png","stdout","--psm","6"],text=Tru
                      env=dict(os.environ,OMP_THREAD_LIMIT="1"))
 (out/"board.txt").write_text(shot)
 print(shot)
-assert expect in shot, shot
+if case == "native-kosld":
+    assert kosld_receipt == kosld_expected, f"invalid/missing KOSLD guest receipt: {kosld_receipt!r}\n{shot}"
+    print(kosld_receipt.decode("ascii"), end="")
+else:
+    assert expect in shot, shot
