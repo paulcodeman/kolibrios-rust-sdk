@@ -74,7 +74,9 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
         arg.as_ptr()
     }).collect();
     pointers.push(crate::ptr::null());
+    crate::os::kolibrios::process::set_native_c_ready(true);
     let code = unsafe { c_main(storage.len() as isize, pointers.as_ptr()) };
+    crate::os::kolibrios::process::set_native_c_ready(false);
     report_exit(code);
     code
 }

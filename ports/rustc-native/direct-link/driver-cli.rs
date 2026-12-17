@@ -1,6 +1,18 @@
 //! Exercise the standard compiler driver in a real guest through Command.
 use std::{fs, path::Path, process::Command};
 
+const LINKER: &str = "/tmp0/1/KOSLD.KEX";
+
+fn stage_linker() {
+    // Stock IDE executable loading is slow under TCG. Keep the package on IDE
+    // but run the repeated driver cases with a byte-checked RAM-disk copy.
+    // The standalone linker and minigrep still exercise the packaged IDE path.
+    assert!(!Path::new(LINKER).exists());
+    let linker = fs::read("/hd0/1/KOSLD.KEX").unwrap();
+    fs::write(LINKER, &linker).unwrap();
+    assert_eq!(fs::read(LINKER).unwrap(), linker);
+}
+
 fn main() {
     const RUSTC: &str = "/hd0/1/RUSTC.KEX";
 
@@ -39,6 +51,8 @@ fn main() {
     fs::write(ENTRY, &entry).unwrap();
     assert_eq!(fs::read(ENTRY).unwrap(), entry);
     assert!(!Path::new(MISSING).exists());
+    stage_linker();
+    let linker_arg = format!("-Clinker={LINKER}");
     let entry_arg = format!("-Clink-arg={ENTRY}");
     let missing_arg = format!("-Clink-arg={MISSING}");
     let mut args = vec![
@@ -47,7 +61,7 @@ fn main() {
         "--sysroot", "/hd0/1/SYSROOT", "--edition=2024",
         "--crate-name", "link_diagnostic", "-Copt-level=1", "-Ccodegen-units=1",
         "-Clto=off", "-Cembed-bitcode=no", "--emit=link", "-Clinker-flavor=ld.lld",
-        "-Clinker=/hd0/1/KOSLD.KEX", "-Clink-arg=-T/hd0/1/RUSTAPP.LD",
+        &linker_arg, "-Clink-arg=-T/hd0/1/RUSTAPP.LD",
         &entry_arg, SOURCE, "-o", LINKED,
     ];
     // They add real linker arguments beyond the 255-byte loader limit,
@@ -86,10 +100,12 @@ fn main() {
     assert!(!Path::new(OUTPUT).exists());
     println!("UPSTREAM LINKER RESPONSE: PASS");
     verify_archive_publication(RUSTC);
+    verify_fatal_codegen(RUSTC);
     println!("UPSTREAM DRIVER CLI: PASS");
 }
 
 fn verify_archive_publication(rustc: &str) {
+    let linker_arg = format!("-Clinker={LINKER}");
     const A: &str = "/tmp0/1/ARCHIVE-A.RS";
     const B: &str = "/tmp0/1/ARCHIVE-B.RS";
     const MISSING: &str = "/tmp0/1/ARCHIVE-NOT-THERE.RS";
@@ -147,7 +163,7 @@ fn verify_archive_publication(rustc: &str) {
     let extern_arg = format!("archive_probe={ARCHIVE}");
     let linked = command("/tmp0/1/ARC-APP.ARG", &[
         "--crate-name", "archive_consumer", "--extern", &extern_arg,
-        "--emit=link", "-Clinker-flavor=ld.lld", "-Clinker=/hd0/1/KOSLD.KEX",
+        "--emit=link", "-Clinker-flavor=ld.lld", &linker_arg,
         "-Clink-arg=-T/hd0/1/RUSTAPP.LD", "-Clink-arg=/hd0/1/ENTRY.O", APP, "-o", KEX,
     ]).output().unwrap();
     assert_eq!(linked.status.code(), Some(0), "{linked:?}");
@@ -155,4 +171,55 @@ fn verify_archive_publication(rustc: &str) {
     assert_eq!(Command::new(KEX).output().unwrap().status.code(), Some(expected));
     // The host checks these exact bytes from the guest disk, not a screenshot.
     fs::write(RECEIPT, b"GUEST ARCHIVE PUBLICATION: PASS\n").unwrap();
+}
+
+fn verify_fatal_codegen(rustc: &str) {
+    use std::process::Stdio;
+
+    const SOURCE: &str = "/tmp0/1/LLVM-FATAL.RS";
+    const RECEIPT: &str = "/hd0/1/LLVM.OK";
+    const DIAGNOSTIC: &[u8] =
+        b"rustc-LLVM ERROR: Must use fast (default) register allocator for unoptimized regalloc.\n";
+    assert!(!Path::new(RECEIPT).exists());
+    fs::write(SOURCE, "pub fn twice(x: i32) -> i32 { x + x }\nfn main() {}\n").unwrap();
+    let common = [
+        "-Zunstable-options", "-Zcodegen-backend=llvm",
+        "--target", "/hd0/1/i686-unknown-kolibrios.json",
+        "--sysroot", "/hd0/1/SYSROOT", "--edition=2024",
+        "--crate-name", "fatal_probe", "-Copt-level=0", "-Ccodegen-units=1",
+        "-Clto=off", "-Cembed-bitcode=no", "--emit=obj", SOURCE, "-o",
+    ];
+    for (mode, file, piped) in [
+        ("fast", "FAST", false),
+        ("basic", "BASIC", false),
+        ("greedy", "GREEDY", true),
+        ("fast", "AFTER", false),
+    ] {
+        let path = format!("/tmp0/1/{file}.O");
+        let argfile = format!("/tmp0/1/{file}.ARG");
+        assert!(!Path::new(&path).exists());
+        let option = format!("-Cllvm-args=-regalloc={mode}");
+        let args = common.into_iter().chain([path.as_str(), option.as_str()]).collect::<Vec<_>>();
+        fs::write(&argfile, args.join("\n")).unwrap();
+        let mut command = Command::new(rustc);
+        command.arg(format!("@{argfile}"));
+        let output = if piped {
+            command.stdout(Stdio::piped()).stderr(Stdio::piped())
+                .spawn().unwrap().wait_with_output().unwrap()
+        } else {
+            command.output().unwrap()
+        };
+        assert!(output.stdout.is_empty(), "{output:?}");
+        if mode == "fast" {
+            assert_eq!(output.status.code(), Some(0), "{output:?}");
+            assert!(output.stderr.is_empty(), "{output:?}");
+            let obj = fs::read(&path).unwrap();
+            assert!(obj.starts_with(b"\x7fELF\x01\x01") && obj.get(18..20) == Some(&[3, 0]));
+        } else {
+            assert_eq!(output.status.code(), Some(101), "{output:?}");
+            assert_eq!(output.stderr, DIAGNOSTIC);
+            assert!(!Path::new(&path).exists());
+        }
+    }
+    fs::write(RECEIPT, b"GUEST NATIVE LLVM FATAL: PASS\n").unwrap();
 }

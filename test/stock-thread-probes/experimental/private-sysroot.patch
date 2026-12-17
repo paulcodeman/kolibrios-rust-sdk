@@ -14,7 +14,7 @@ index c9e3c97..399094a 100644
      let Some(parent) = COMPLETE_TO.get().filter(|p| p.capture || p.pipes & (1 << channel) != 0) else {
          for &byte in bytes {
 diff --git a/stdlib/library/std/src/sys/args/kolibrios.rs b/stdlib/library/std/src/sys/args/kolibrios.rs
-index 6304c06..3f9e3a8 100644
+index 249e7a5..084c299 100644
 --- a/stdlib/library/std/src/sys/args/kolibrios.rs
 +++ b/stdlib/library/std/src/sys/args/kolibrios.rs
 @@ -37,6 +37,8 @@ mod parse;
@@ -34,11 +34,13 @@ index 6304c06..3f9e3a8 100644
      let mut storage: Vec<Vec<u8>> = Vec::new();
      storage.push(path);
      storage.extend(args);
-@@ -74,7 +77,18 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
+@@ -74,9 +77,23 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
          arg.as_ptr()
      }).collect();
      pointers.push(crate::ptr::null());
+-    crate::os::kolibrios::process::set_native_c_ready(true);
 -    let code = unsafe { c_main(storage.len() as isize, pointers.as_ptr()) };
+-    crate::os::kolibrios::process::set_native_c_ready(false);
 +    let code=if supervised {
 +        drop(pointers);
 +        // Keep argv storage owned by the worker even if the supervisor times out.
@@ -49,7 +51,12 @@ index 6304c06..3f9e3a8 100644
 +        }) else { return 125; };
 +        code
 +    } else {
-+        unsafe { c_main(storage.len() as isize,pointers.as_ptr()) }
++        // The native C transport belongs to the original launched task.
++        // Supervised workers report through the lifecycle probe instead.
++        crate::os::kolibrios::process::set_native_c_ready(true);
++        let code = unsafe { c_main(storage.len() as isize, pointers.as_ptr()) };
++        crate::os::kolibrios::process::set_native_c_ready(false);
++        code
 +    };
      report_exit(code);
      code
