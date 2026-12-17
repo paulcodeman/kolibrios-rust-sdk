@@ -386,8 +386,11 @@ fn launch(program: &str, payload: &str, option: &str, pipes: u8, context: bool) 
     // Function 80/7 copies the given UTF-8 executable path and parameters.
     let launch = [7u32, 0, params.as_ptr() as u32, 0, 0, 3, executable.as_ptr() as u32];
     let child = unsafe { __rust_kos_process_call(80, launch.as_ptr() as u32, 0, 0, 0) };
-    if (child as i32) <= 0 {
-        return Err(io::Error::other(format!("child start failed ({})", child as i32)));
+    let result = child as i32;
+    if result <= 0 {
+        // Function 80/7 returns negative filesystem error codes on launch failure.
+        let kind = if result == -5 { ErrorKind::NotFound } else { ErrorKind::Other };
+        return Err(io::Error::new(kind, format!("child start failed ({result})")));
     }
     Ok(child)
 }
