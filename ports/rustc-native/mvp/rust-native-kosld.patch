@@ -4,16 +4,29 @@
                  // С/С++ compilers use Posix-style escaping (except clang-cl, which we do not use).
                  is_like_msvc: sess.target.is_like_msvc
                      || (cfg!(windows) && flavor.uses_lld() && !flavor.uses_cc()),
-+                escape_gnu_quotes: flavor.uses_lld() && !flavor.uses_cc(),
++                is_gnu_linker: matches!(flavor, LinkerFlavor::Gnu(Cc::No, _)),
              }
              .to_string(),
          );
-@@ -2241,13 +2242,14 @@
+@@ -2229,25 +2230,21 @@
+         Ok(())
      }
  
-     #[cfg(not(any(unix, windows)))]
+-    #[cfg(unix)]
+-    fn command_line_too_big(err: &io::Error) -> bool {
+-        err.raw_os_error() == Some(::libc::E2BIG)
+-    }
+-
+     #[cfg(windows)]
+     fn command_line_too_big(err: &io::Error) -> bool {
+         const ERROR_FILENAME_EXCED_RANGE: i32 = 206;
+         err.raw_os_error() == Some(ERROR_FILENAME_EXCED_RANGE)
+     }
+ 
+-    #[cfg(not(any(unix, windows)))]
 -    fn command_line_too_big(_: &io::Error) -> bool {
 -        false
++    #[cfg(not(windows))]
 +    fn command_line_too_big(err: &io::Error) -> bool {
 +        err.kind() == io::ErrorKind::ArgumentListTooLong
      }
@@ -21,15 +34,26 @@
      struct Escape<'a> {
          arg: &'a str,
          is_like_msvc: bool,
-+        escape_gnu_quotes: bool,
++        is_gnu_linker: bool,
      }
  
      impl<'a> fmt::Display for Escape<'a> {
-@@ -2282,6 +2284,7 @@
-                 for c in self.arg.chars() {
-                     match c {
-                         '\\' | ' ' => write!(f, "\\{c}")?,
-+                        '\'' | '"' if self.escape_gnu_quotes => write!(f, "\\{c}")?,
-                         c => write!(f, "{c}")?,
+@@ -2268,6 +2265,18 @@
                      }
                  }
+                 write!(f, "\"")?;
++            } else if self.is_gnu_linker {
++                // Both LLD and GNU ld accept a quoted whole argument. GNU ld
++                // drops a backslash-newline pair outside quotes, so escaping
++                // whitespace one character at a time is not equivalent.
++                f.write_str("\"")?;
++                for c in self.arg.chars() {
++                    if matches!(c, '\\' | '"') {
++                        f.write_str("\\")?;
++                    }
++                    write!(f, "{c}")?;
++                }
++                f.write_str("\"")?;
+             } else {
+                 // This is documented at https://linux.die.net/man/1/ld, namely:
+                 //
