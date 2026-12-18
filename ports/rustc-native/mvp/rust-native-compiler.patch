@@ -674,7 +674,7 @@
          LynxOs178 = "lynxos178",
 --- /dev/null
 +++ b/compiler/rustc_target/src/spec/targets/i686_unknown_kolibrios.rs
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,35 @@
 +use crate::spec::{
 +    Arch, Cc, LinkerFlavor, Lld, Os, PanicStrategy, RelocModel, RelroLevel, Target,
 +    TargetMetadata, TargetOptions,
@@ -696,6 +696,7 @@
 +            os: Os::Kolibrios,
 +            cpu: "pentium".into(),
 +            linker: Some("rust-lld".into()),
++            exe_suffix: ".kex".into(),
 +            linker_flavor: LinkerFlavor::Gnu(Cc::No, Lld::Yes),
 +            relocation_model: RelocModel::Static,
 +            panic_strategy: PanicStrategy::Abort,

@@ -2,7 +2,8 @@ fn main() -> std::io::Result<()> {
     assert_eq!(std::env::consts::OS, "kolibrios");
     assert_eq!(std::env::consts::FAMILY, "");
     assert_eq!(std::env::consts::ARCH, "x86");
-    assert_eq!(std::env::consts::EXE_SUFFIX, "");
+    assert_eq!(std::env::consts::EXE_SUFFIX, ".kex");
+    assert_eq!(std::env::consts::EXE_EXTENSION, "kex");
     assert_eq!(std::env::consts::DLL_SUFFIX, "");
     let path = std::env::current_exe()?;
     assert_eq!(

@@ -49,7 +49,8 @@ cd -- "$(dirname -- "$manifest")"
     -Zbuild-std=std,panic_abort -Zbuild-std-features=compiler-builtins-mem -- \
     -C "link-arg=-T$root/kit/application.ld" -C "link-arg=$work/entry.o"
 temporary=$(mktemp --tmpdir="$(dirname -- "$output")" .kex.XXXXXXXX)
-"$objcopy" -O binary --strip-all "$work/target/i686-unknown-kolibrios/release/$bin" "$temporary"
+# Cargo gives the linked ELF image the target suffix; the loader needs a flat KEX.
+"$objcopy" -O binary --strip-all "$work/target/i686-unknown-kolibrios/release/$bin.kex" "$temporary"
 python3 - "$temporary" <<'PY'
 import os, struct, sys
 with open(sys.argv[1], 'rb') as image:

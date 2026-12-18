@@ -571,8 +571,8 @@
 +    pub const DLL_EXTENSION: &str = "";
 +    // The Rust target emits an extensionless intermediate; .kex is produced
 +    // by the SDK packaging step. Do not select an artifact format here.
-+    pub const EXE_SUFFIX: &str = "";
-+    pub const EXE_EXTENSION: &str = "";
++    pub const EXE_SUFFIX: &str = ".kex";
++    pub const EXE_EXTENSION: &str = "kex";
 +}
 +
  // The fallback when none of the other gates match.

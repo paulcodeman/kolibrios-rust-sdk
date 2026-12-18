@@ -26,7 +26,7 @@ fn main() {
         eprintln!("target probe failed ({}): {err}", target.status);
     }
     assert_eq!(target.status.code(), Some(0));
-    assert!(out.lines().any(|s| s == "___"));
+    assert!(out.lines().any(|s| s == "___.kex"));
     assert!(out.lines().any(|s| s.eq_ignore_ascii_case("/hd0/1/SYSROOT")));
     assert!(out.lines().any(|s| s == "target_os=\"kolibrios\""));
     assert!(!out.contains("unsupported crate type"));

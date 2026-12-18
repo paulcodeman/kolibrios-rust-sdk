@@ -33,7 +33,8 @@ if not linker.is_file():
     parser.error(f"bundled rust-lld is missing: {linker}")
 support = root / "kolibri"
 with tempfile.TemporaryDirectory(prefix="kolibri-build-", dir=output.parent) as temp:
-    built = Path(temp) / "application.kex"
+    # Exercise the target's normal output naming; only publication uses the user's name.
+    built = Path(temp) / "kolibri_app.kex"
     subprocess.run([
         rustc, "-Zunstable-options",
         "--target", support / "i686-unknown-kolibrios.json",
@@ -42,8 +43,10 @@ with tempfile.TemporaryDirectory(prefix="kolibri-build-", dir=output.parent) as 
         "-Clto=off", "-Copt-level=1", "-Clinker-flavor=ld.lld", f"-Clinker={linker}",
         "-Clink-arg=--oformat=binary", "-Clink-arg=-m", "-Clink-arg=elf_i386",
         f"-Clink-arg=-T{support / 'RUSTAPP.LD'}", f"-Clink-arg={support / 'ENTRY.O'}",
-        source, "-o", built,
+        source, "--out-dir", temp,
     ], check=True)
+    if not built.is_file():
+        parser.error("compiler did not produce the expected .kex filename")
     with built.open("rb") as f:
         header = f.read(36)
     size = built.stat().st_size
