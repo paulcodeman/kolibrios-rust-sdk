@@ -23,6 +23,12 @@ The port does not implement all of Rust `std` yet. For example, directory
 removal is nonrecursive and limited to the compiler's scratch volume;
 ordinary desktop file APIs are not emulated where the OS does not support them.
 
+## Platform name
+
+On this target, `std::env::consts::OS` reports `"kolibrios"`. The target
+does not claim the Unix or Windows family. The constant does not change
+linker settings, filename suffixes, or how the SDK packages KEX files.
+
 ## Hostname resolution
 
 `std::net::ToSocketAddrs` resolves hostnames to IPv4 addresses using the

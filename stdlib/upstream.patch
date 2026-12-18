@@ -554,3 +554,27 @@
      _ => {
          mod unsupported;
          pub use unsupported::*;
+
+--- a/library/std/src/sys/env_consts.rs
++++ b/library/std/src/sys/env_consts.rs
+@@ -422,6 +422,20 @@
+     pub const EXE_EXTENSION: &str = "elf";
+ }
+ 
++#[cfg(target_os = "kolibrios")]
++pub mod os {
++    // KolibriOS does not advertise a Unix or Windows target family.
++    pub const FAMILY: &str = "";
++    pub const OS: &str = "kolibrios";
++    pub const DLL_PREFIX: &str = "";
++    pub const DLL_SUFFIX: &str = "";
++    pub const DLL_EXTENSION: &str = "";
++    // The Rust target emits an extensionless intermediate; .kex is produced
++    // by the SDK packaging step. Do not select an artifact format here.
++    pub const EXE_SUFFIX: &str = "";
++    pub const EXE_EXTENSION: &str = "";
++}
++
+ // The fallback when none of the other gates match.
+ #[else]
+ pub mod os {
