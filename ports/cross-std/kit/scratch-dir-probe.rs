@@ -131,11 +131,42 @@ fn check_rename_noreplace() {
     println!("KOLIBRI STD DIRECTORY NO REPLACE: PASS");
 }
 
+fn check_scratch_mount() -> io::Result<()> {
+    for root in ["/tmp0/1", "/tmp0/1/"] {
+        let metadata = fs::metadata(root)?;
+        assert!(metadata.is_dir() && !metadata.is_file());
+        assert_eq!(fs::create_dir(root).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        fs::create_dir_all(root)?;
+    }
+    assert!(fs::symlink_metadata("/tmp0/1")?.is_dir());
+    assert_eq!(fs::File::open("/tmp0/1").unwrap_err().kind(), io::ErrorKind::IsADirectory);
+    assert_eq!(fs::remove_dir("/tmp0/1").unwrap_err().kind(), io::ErrorKind::Unsupported);
+    assert_eq!(fs::create_dir_all("/hd0/1").unwrap_err().kind(), io::ErrorKind::Unsupported);
+    let probe = Path::new("/tmp0/1/rust-mount-probe");
+    let empty = probe.join("nested/empty");
+    fs::create_dir_all(&empty)?;
+    fs::create_dir_all(&empty)?;
+    assert!(fs::metadata(&empty)?.is_dir());
+    assert!(!fs::read_dir(&empty)?.any(|entry| {
+        let name = entry.expect("directory entry").file_name();
+        name != "." && name != ".."
+    }));
+    let file = probe.join("file");
+    fs::write(&file, b"keep")?;
+    assert_eq!(fs::create_dir_all(&file).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    assert!(fs::create_dir_all(file.join("child")).is_err());
+    assert_eq!(fs::read(&file)?, b"keep");
+    fs::remove_dir_all(probe)?;
+    println!("KOLIBRI STD SCRATCH MOUNT: PASS");
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
     if let Some(side)=env::args().nth(1).and_then(|mode| mode.strip_prefix("rename-").map(str::to_owned)) {
         rename_witness(&side);
         return Ok(());
     }
+    check_scratch_mount()?;
     let dir = Path::new("/tmp0/1/rust-std-dir-probe");
     let file = dir.join("keep.txt");
     fs::create_dir(dir)?;

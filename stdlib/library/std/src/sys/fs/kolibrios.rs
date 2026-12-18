@@ -410,7 +410,18 @@ impl DirBuilder {
     }
 
     pub fn mkdir(&self, p: &Path) -> io::Result<()> {
-        let path = absolute_path(&workspace_path(p)?)?;
+        let resolved = crate::sys::paths::kolibri_absolute_path(p)?;
+        let path = absolute_path(&resolved)?;
+        if is_scratch_mount(&path) {
+            // The mount is not a writable workspace child. Check existence
+            // without calling mkdir so create_dir_all can reuse it.
+            return if scratch_mount_attr(&path)?.file_type().is_dir() {
+                Err(io::ErrorKind::AlreadyExists.into())
+            } else {
+                unsupported()
+            };
+        }
+        workspace_output(&resolved)?;
         match query_attr(&path) {
             Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -652,7 +663,25 @@ pub fn link(_src: &Path, _dst: &Path) -> io::Result<()> {
 
 pub fn stat(p: &Path) -> io::Result<FileAttr> {
     let path = read_path(p)?;
-    query_attr(&path)
+    if is_scratch_mount(&path) { scratch_mount_attr(&path) } else { query_attr(&path) }
+}
+
+fn is_scratch_mount(path: &CString) -> bool {
+    path.to_str().is_ok_and(|p| p.trim_end_matches('/') == "/tmp0/1")
+}
+
+fn scratch_mount_attr(path: &CString) -> io::Result<FileAttr> {
+    let mut attr = query_attr(path)?;
+    if attr.file_type().0 == 0x08 {
+        // The stock FAT mount reports a volume label, not a directory bit.
+        // Confirm it with a directory operation; do not reinterpret labels
+        // or rewrite any raw metadata sent back to the kernel.
+        let name = path.to_str().map_err(|_| io::ErrorKind::InvalidInput)?;
+        if readdir(Path::new(name)).is_ok() {
+            attr.attributes = (attr.attributes & !0x08) | 0x10;
+        }
+    }
+    Ok(attr)
 }
 
 fn query_attr(path: &CString) -> io::Result<FileAttr> {
