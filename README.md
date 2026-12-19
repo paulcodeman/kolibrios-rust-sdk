@@ -45,7 +45,9 @@ argument is the **output platform**: `kolibrios`, `linux` or `windows`.
 ```
 
 KolibriOS builds use the extracted kit for the desktop you're on (or the path
-in `KOLIBRI_RUST_KIT`). For a Cargo project targeting KolibriOS, also install
+in `KOLIBRI_RUST_KIT`). Use a kit built from the same SDK version as this
+checkout; older JSON-target kits are not compatible with the named-target
+standard library. For a Cargo project targeting KolibriOS, also install
 the matching desktop Cargo/Rust toolchain:
 `rustup toolchain install nightly-2026-11-12 --profile minimal`.
 Native desktop builds use your installed Rust and linker. Building Linux from

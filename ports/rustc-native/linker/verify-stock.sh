@@ -21,7 +21,7 @@ printf '.section .text.start,"ax"\n.globl _start\n_start:\nmov $-1,%%eax\nint $0
 cp "$work/KEX.LD" "$work/RUSTAPP.LD"
 cp "$work/obj O'Brien.o" "$work/ENTRY.O"
 printf '.section .rodata,"a"\n.byte 91\n' | as --32 -o "$work/PAYLOAD.O"
-RUSTC_BOOTSTRAP=1 "$bin/rustc" -Zunstable-options --target "$work/staged/$target.json" \
+RUSTC_BOOTSTRAP=1 RUST_TARGET_PATH="$work/staged" "$bin/rustc" -Zunstable-options --target "$target" \
     --sysroot "$work/sysroot" --edition=2024 -C opt-level=1 -C link-arg=--oformat=binary \
     -C "link-arg=-T$work/KEX.LD" -C "link-arg=$work/staged/ENTRY.O" \
     "$root/verify-stock.rs" -o "$work/CHECK.KEX"

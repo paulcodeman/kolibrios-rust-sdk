@@ -43,6 +43,30 @@ if [[ ${KOS_VERIFY_DRIVER_CLI:-0} == 1 ]]; then
   fasm -dDRIVER_CLI=1 "$root/../direct-link/minigrep/MINIBLD.asm" "$work/payload/CLIBLD.KEX"
   python3 "$root/../direct-link/minigrep/run-qemu.py" "$work/payload" "$work/fixture" \
       "$work/fixture/fat32.mbr" "$results/driver-cli" driver-cli | tee "$results/driver-cli.log"
+  if [[ -n ${KOLIBRI_RUST_TOOLCHAIN_BIN:-} ]]; then
+    rustc="$KOLIBRI_RUST_TOOLCHAIN_BIN/rustc"
+  else
+    rustc=$(rustup which --toolchain nightly-2026-11-12 rustc)
+  fi
+  RUST_TARGET_PATH="$work/payload" "$rustc" -Zunstable-options --print=target-spec-json \
+      --target i686-unknown-kolibrios > "$results/host-target-spec.json"
+  python3 - "$results/host-target-spec.json" "$results/driver-cli/native-target-spec.json" <<'PY'
+from pathlib import Path
+import json
+import sys
+
+def abi(path):
+    spec = json.loads(Path(path).read_bytes())
+    # Description and upstream support-tier metadata do not affect codegen.
+    spec.pop("metadata", None)
+    return spec
+
+host, native = map(abi, sys.argv[1:])
+assert host == native, {k: (host.get(k), native.get(k))
+                        for k in sorted(host.keys() | native.keys())
+                        if host.get(k) != native.get(k)}
+print("KOLIBRI BUILTIN AND HOST TARGET ABI: PASS")
+PY
 fi
 
 # Compile the original DNS fixture with rustc from the verified ZIP. Then run

@@ -25,6 +25,9 @@ The repository keeps the source of the bundled hello.rs in examples/.
 
 The two host kits get the same freshly built target artifact. The native
 KolibriOS kit uses the same [sysroot build script](../cross-std/kit/stage-sysroot.sh).
+The host wrapper selects the named `i686-unknown-kolibrios` target and
+resolves its definition only in the package. Passing the JSON file as a
+target path instead would select a different Rust metadata identity.
 
 Use the same command with any source under `examples/`, for instance
 `python3 compile-kex.py examples/hwa.rs -o HWA.KEX`. See the

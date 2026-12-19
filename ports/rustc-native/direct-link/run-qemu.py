@@ -59,7 +59,6 @@ with tempfile.TemporaryDirectory(prefix='guest-rust-direct-', dir=os.environ.get
             sp.run([t/'mcopy','-i',vol,'-o',host,'::'+guest],check=True)
     args=[
         "-Zunstable-options","-Zcodegen-backend=llvm",
-        "--target","/hd0/1/i686-unknown-kolibrios.json",
         "--sysroot","/hd0/1/SYSROOT","--edition=2024",
         "-C","opt-level=1","-C","lto=off","-C","linker-flavor=ld.lld","-C","linker=/hd0/1/KOSLD.KEX",
         "-C","link-arg=-T"+script,

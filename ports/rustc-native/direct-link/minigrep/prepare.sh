@@ -27,8 +27,7 @@ curl -fsSL --retry 2 --max-time 30 "$base/lib.rs" -o "$disk/MINILIB.RS"
 curl -fsSL --retry 2 --max-time 30 "$base/main.rs" -o "$disk/MINIMAIN.RS"
 test "$(git hash-object "$disk/MINILIB.RS")" = 0c48286dedc4b11780da60886f74c6c9f009b4bc
 test "$(git hash-object "$disk/MINIMAIN.RS")" = eb49fae032b36b3304335cf71f57b6d4afbea269
-shared=(-Zunstable-options -Zcodegen-backend=llvm --target /hd0/1/i686-unknown-kolibrios.json
-    --sysroot /hd0/1/SYSROOT --edition=2024 -Copt-level=1 -Ccodegen-units=1 -Clto=off -Cembed-bitcode=no)
+shared=(--edition=2024 -Copt-level=1 -Ccodegen-units=1 -Clto=off -Cembed-bitcode=no)
 printf '%s\n' "${shared[@]}" --crate-name minigrep --crate-type=rlib /hd0/1/MINILIB.RS \
     -o /tmp0/1/libminigrep.rlib > "$disk/MINILIB.ARG"
 printf '%s\n' "${shared[@]}" --crate-name minigrep_cli --extern minigrep=/tmp0/1/libminigrep.rlib \

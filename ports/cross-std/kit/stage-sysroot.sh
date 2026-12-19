@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Build the one target sysroot used by KolibriOS, Linux and Windows kits.
 set -euo pipefail
+json_identity=0
+if [[ ${1:-} == --experimental-json-identity ]]; then
+    json_identity=1
+    shift
+fi
 if [[ $# != 1 ]]; then
-    echo "Usage: $0 NEW-OUTPUT-DIRECTORY" >&2
+    echo "Usage: $0 [--experimental-json-identity] NEW-OUTPUT-DIRECTORY" >&2
     exit 2
 fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -42,7 +47,21 @@ printf 'fn main() {}\n' > "$work/src/main.rs"
 export CARGO_TARGET_DIR="$work/target" __CARGO_TESTS_ONLY_SRC_ROOT="$work/library"
 export KOLIBRIOS_EXPERIMENTAL_STD=1 CARGO_INCREMENTAL=0
 cd -- "$work"
-cargo rustc --release --target "$work/i686-unknown-kolibrios.json" -Zjson-target-spec \
+# A named target is encoded as the tuple even when host rustc loads its spec
+# from JSON. Native rustc knows the same tuple as a built-in target.
+target_args=(--target i686-unknown-kolibrios)
+if (( json_identity )); then
+    # Test-only runtimes can intentionally differ from the built-in target ABI.
+    target_args=(--target "$work/i686-unknown-kolibrios.json" -Zjson-target-spec)
+else
+    export RUST_TARGET_PATH="$work"
+    if [[ -v CARGO_ENCODED_RUSTFLAGS ]]; then
+        export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}-Zunstable-options"
+    else
+        export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Zunstable-options"
+    fi
+fi
+cargo rustc --release "${target_args[@]}" \
     -Zbuild-std=std,panic_abort -Zbuild-std-features=compiler-builtins-mem -- \
     -C opt-level=1 \
     -C "link-arg=-T$root/application.ld" -C "link-arg=$work/ENTRY.O"

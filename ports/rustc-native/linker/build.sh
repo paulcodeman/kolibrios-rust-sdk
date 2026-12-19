@@ -45,8 +45,8 @@ for archive in "$kit/guest/lib/"*.a "$kit/rust-ffi/runtime/libstdc++.a" \
     link+=(-C "link-arg=$archive")
 done
 link+=(-C link-arg=--end-group)
-RUSTC_BOOTSTRAP=1 "$RUSTC" -Zunstable-options \
-    --target "$work/staged/$rustlib.json" --sysroot "$work/sysroot" \
+RUSTC_BOOTSTRAP=1 RUST_TARGET_PATH="$work/staged" "$RUSTC" -Zunstable-options \
+    --target "$rustlib" --sysroot "$work/sysroot" \
     --edition=2024 -C opt-level=s "${link[@]}" "$root/cooperative.rs" -o "$work/kosld.raw"
 temporary=$(mktemp --tmpdir="$(dirname -- "$out")" .kex.XXXXXXXX)
 python3 "$build/pack-driver.py" "$work/kosld.raw" "$temporary"

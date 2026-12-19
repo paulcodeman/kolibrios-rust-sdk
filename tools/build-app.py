@@ -46,7 +46,7 @@ def kolibri_configuration(kit, use_cargo):
     lib = support / f"sysroot/lib/rustlib/{KOLIBRI}/lib"
     if len(list(lib.glob("libstd-*.rlib"))) != 1:
         raise ValueError(f"Cannot find a unique KolibriOS std in {lib}")
-    target = require_file(support / f"{KOLIBRI}.json")
+    require_file(support / f"{KOLIBRI}.json")
     suffix = ".exe" if os.name == "nt" else ""
     lld = require_file(kit / "rustc/lib/rustlib" / packed["host"] / "bin" / f"rust-lld{suffix}")
     linker = [
@@ -55,7 +55,7 @@ def kolibri_configuration(kit, use_cargo):
         f"-Clink-arg=-T{require_file(support / 'RUSTAPP.LD')}",
         f"-Clink-arg={require_file(support / 'ENTRY.O')}",
     ]
-    return rustc, target, support / "sysroot", linker
+    return rustc, support, support / "sysroot", linker
 
 
 def select_binary(cargo, manifest, requested, env):
@@ -142,13 +142,15 @@ def main():
     cargo, rustc, linker = ["cargo"], "rustc", []
     suffix = {"windows": ".exe", "linux": "", "kolibrios": ".kex"}[args.target]
     if args.target == "kolibrios":
-        rustc, target, sysroot, linker = kolibri_configuration(args.kit, use_cargo=not standalone)
+        rustc, support, sysroot, linker = kolibri_configuration(args.kit, use_cargo=not standalone)
+        # A JSON path gives Rust a different target identity from the named tuple.
+        env["RUST_TARGET_PATH"] = str(support)
         cargo = ["rustup", "run", NIGHTLY, "cargo"]
         # The target sysroot must not leak into host build scripts or proc macros.
         if not standalone:
             env["RUSTC"] = str(rustc)
-            env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(["--sysroot", str(sysroot)])
-        target_args = ["--target", target, "-Zjson-target-spec"]
+            env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(["-Zunstable-options", "--sysroot", str(sysroot)])
+        target_args = ["--target", KOLIBRI]
     else:
         host = rustc_version(rustc)["host"]
         platform = "-linux-" if args.target == "linux" else "-windows-"
@@ -176,9 +178,9 @@ def main():
             executable = temp / ("app" + suffix)
             flags = target_args
             if args.target == "kolibrios":
-                flags = ["-Zunstable-options", "--target", target, "--sysroot", sysroot]
+                flags = ["-Zunstable-options", *target_args, "--sysroot", sysroot]
             sp.run([rustc, "--edition=2024", "-O", "--crate-name", "sdk_app", *flags,
-                    *linker, program, "-o", executable], check=True)
+                    *linker, program, "-o", executable], check=True, env=env)
         else:
             env["CARGO_TARGET_DIR"] = str(temp / "cargo-target")
             executable = build_cargo(cargo, program, package, package_id, name,

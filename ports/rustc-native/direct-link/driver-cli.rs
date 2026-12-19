@@ -36,6 +36,15 @@ fn main() {
     assert_eq!(root.status.code(), Some(0));
     assert!(root.stderr.is_empty());
     assert!(String::from_utf8(root.stdout).unwrap().trim().eq_ignore_ascii_case("/hd0/1/SYSROOT"));
+    let spec = Command::new(RUSTC).args(["-Zunstable-options", "--print=target-spec-json"])
+        .output().unwrap();
+    assert!(spec.status.success() && spec.stderr.is_empty());
+    let named = Command::new(RUSTC)
+        .args(["-Zunstable-options", "--print=target-spec-json", "--target", "i686-unknown-kolibrios"])
+        .output().unwrap();
+    assert!(named.status.success() && named.stderr.is_empty());
+    assert_eq!(spec.stdout, named.stdout);
+    fs::write("/hd0/1/SPEC.JSON", spec.stdout).unwrap();
     const SOURCE: &str = "/tmp0/1/diag O'Brien.rs";
     const OUTPUT: &str = "/tmp0/1/BADLINK.KEX";
     const LINKED: &str = "/tmp0/1/QUOTED.KEX";
@@ -57,7 +66,6 @@ fn main() {
     let missing_arg = format!("-Clink-arg={MISSING}");
     let mut args = vec![
         "-Zunstable-options", "-Zcodegen-backend=llvm",
-        "--target", "/hd0/1/i686-unknown-kolibrios.json",
         "--sysroot", "/hd0/1/SYSROOT", "--edition=2024",
         "--crate-name", "link_diagnostic", "-Copt-level=1", "-Ccodegen-units=1",
         "-Clto=off", "-Cembed-bitcode=no", "--emit=link", "-Clinker-flavor=ld.lld",
@@ -122,7 +130,6 @@ fn verify_archive_publication(rustc: &str) {
     fs::write(B, "pub fn winner() -> i32 { 33 }\n").unwrap();
     let common = [
         "-Zunstable-options", "-Zcodegen-backend=llvm",
-        "--target", "/hd0/1/i686-unknown-kolibrios.json",
         "--sysroot", "/hd0/1/SYSROOT", "--edition=2024",
         "-Copt-level=1", "-Ccodegen-units=1", "-Clto=off", "-Cembed-bitcode=no",
     ];
@@ -135,13 +142,18 @@ fn verify_archive_publication(rustc: &str) {
         cmd.env("KOS_ARCHIVE_REGRESSION", "1");
         cmd
     };
-    let archive = |argfile, input, output| {
-        command(argfile, &["--crate-type=rlib", "--crate-name", "archive_probe",
+    // Race publication of the final archive, not creation or cleanup of
+    // identically named codegen objects. Keep the final -o shared.
+    let archive = |argfile, input, output, workspace: &str| {
+        assert!(!Path::new(workspace).exists());
+        fs::create_dir(workspace).unwrap();
+        let temps = format!("-Ztemps-dir={workspace}");
+        command(argfile, &[&temps, "--crate-type=rlib", "--crate-name", "archive_probe",
             input, "-o", output])
     };
 
-    let mut left = archive("/tmp0/1/ARC-A.ARG", A, ARCHIVE).spawn().unwrap();
-    let mut right = archive("/tmp0/1/ARC-B.ARG", B, ARCHIVE).spawn().unwrap();
+    let mut left = archive("/tmp0/1/ARC-A.ARG", A, ARCHIVE, "/tmp0/1/CGU-A").spawn().unwrap();
+    let mut right = archive("/tmp0/1/ARC-B.ARG", B, ARCHIVE, "/tmp0/1/CGU-B").spawn().unwrap();
     let codes = (left.wait().unwrap().code(), right.wait().unwrap().code());
     let expected = match codes {
         (Some(0), Some(1)) => 22,
@@ -151,11 +163,11 @@ fn verify_archive_publication(rustc: &str) {
     let winning_archive = fs::read(ARCHIVE).unwrap();
     assert!(winning_archive.starts_with(b"!<arch>\n"));
 
-    let repeat = archive("/tmp0/1/ARC-OLD.ARG", if expected == 22 { B } else { A }, ARCHIVE)
+    let repeat = archive("/tmp0/1/ARC-OLD.ARG", if expected == 22 { B } else { A }, ARCHIVE, "/tmp0/1/CGU-OLD")
         .output().unwrap();
     assert_eq!(repeat.status.code(), Some(1));
     assert_eq!(fs::read(ARCHIVE).unwrap(), winning_archive);
-    let absent = archive("/tmp0/1/ARC-MISS.ARG", MISSING, ABSENT).output().unwrap();
+    let absent = archive("/tmp0/1/ARC-MISS.ARG", MISSING, ABSENT, "/tmp0/1/CGU-MISS").output().unwrap();
     assert_eq!(absent.status.code(), Some(1));
     assert!(!Path::new(ABSENT).exists());
 
@@ -184,7 +196,6 @@ fn verify_fatal_codegen(rustc: &str) {
     fs::write(SOURCE, "pub fn twice(x: i32) -> i32 { x + x }\nfn main() {}\n").unwrap();
     let common = [
         "-Zunstable-options", "-Zcodegen-backend=llvm",
-        "--target", "/hd0/1/i686-unknown-kolibrios.json",
         "--sysroot", "/hd0/1/SYSROOT", "--edition=2024",
         "--crate-name", "fatal_probe", "-Copt-level=0", "-Ccodegen-units=1",
         "-Clto=off", "-Cembed-bitcode=no", "--emit=obj", SOURCE, "-o",

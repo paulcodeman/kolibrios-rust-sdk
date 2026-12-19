@@ -37,14 +37,14 @@ with tempfile.TemporaryDirectory(prefix="kolibri-build-", dir=output.parent) as 
     built = Path(temp) / "kolibri_app.kex"
     subprocess.run([
         rustc, "-Zunstable-options",
-        "--target", support / "i686-unknown-kolibrios.json",
+        "--target", "i686-unknown-kolibrios",
         "--sysroot", support / "sysroot",
         "--edition=2024", "--crate-name", "kolibri_app", "--emit=link",
         "-Clto=off", "-Copt-level=1", "-Clinker-flavor=ld.lld", f"-Clinker={linker}",
         "-Clink-arg=--oformat=binary", "-Clink-arg=-m", "-Clink-arg=elf_i386",
         f"-Clink-arg=-T{support / 'RUSTAPP.LD'}", f"-Clink-arg={support / 'ENTRY.O'}",
         source, "--out-dir", temp,
-    ], check=True)
+    ], check=True, env=dict(os.environ, RUST_TARGET_PATH=str(support)))
     if not built.is_file():
         parser.error("compiler did not produce the expected .kex filename")
     with built.open("rb") as f:

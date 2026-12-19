@@ -18,8 +18,6 @@ board to see the compiler's diagnostics and the application's output.
 ```text
 -Zunstable-options
 -Zcodegen-backend=llvm
---target
-/hd0/1/i686-unknown-kolibrios.json
 --edition=2024
 -C
 opt-level=1
@@ -45,6 +43,11 @@ With the GNU LLD compiler invocation, KOSLD supplies `RUSTAPP.LD` and
 `ENTRY.O` from its own directory when no linker script is specified.
 Supply both a script and startup object to select a custom layout.
 Neither default lookup searches the working directory or PATH.
+The native compiler uses the built-in `i686-unknown-kolibrios` target by
+default. The bundled std is built for that named target. An explicit JSON
+path selects a different Rust target identity and needs a separately built
+sysroot; it is not an alias for the built-in target.
+
 The compiler starts the matched KOSLD with ordinary std Command and
 checks the actual exit status. Rebuild compiler and linker together:
 older linkers do not understand the quoted job argument or retry a busy
