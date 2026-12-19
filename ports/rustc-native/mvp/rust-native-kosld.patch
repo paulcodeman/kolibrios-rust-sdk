@@ -1,6 +1,32 @@
 --- a/compiler/rustc_codegen_ssa/src/back/link.rs
 +++ b/compiler/rustc_codegen_ssa/src/back/link.rs
-@@ -2175,6 +2175,7 @@
+@@ -1243,6 +1243,25 @@
+ ) {
+     info!("preparing {:?} to {:?}", crate_type, out_filename);
+     let (linker_path, flavor) = linker_and_flavor(sess);
++    #[cfg(target_os = "kolibrios")]
++    let linker_path = if sess.target.os == Os::Kolibrios
++        && sess.opts.cg.linker.is_none()
++        && sess.target.linker.as_deref() == Some("rust-lld")
++        && matches!(linker_path.to_str(), Some("rust-lld" | "lld"))
++        && flavor == LinkerFlavor::Gnu(Cc::No, Lld::Yes)
++    {
++        // KolibriOS Command requires an absolute executable. The native kit
++        // puts its compatible linker beside RUSTC.KEX, not on PATH.
++        let exe = env::current_exe().unwrap_or_else(|err| {
++            sess.dcx().fatal(format!("could not locate the native KolibriOS linker: {err}"))
++        });
++        let Some(dir) = exe.parent().filter(|dir| dir.is_absolute()) else {
++            sess.dcx().fatal("expected an absolute native KolibriOS compiler path");
++        };
++        dir.join("KOSLD.KEX")
++    } else {
++        linker_path
++    };
+     let self_contained_components = self_contained_components(sess, crate_type, &linker_path);
+ 
+     // On AIX, we ship all libraries as .a big_af archive
+@@ -2175,6 +2194,7 @@
                  // С/С++ compilers use Posix-style escaping (except clang-cl, which we do not use).
                  is_like_msvc: sess.target.is_like_msvc
                      || (cfg!(windows) && flavor.uses_lld() && !flavor.uses_cc()),
@@ -8,7 +34,7 @@
              }
              .to_string(),
          );
-@@ -2229,25 +2230,21 @@
+@@ -2229,25 +2249,21 @@
          Ok(())
      }
  
@@ -38,7 +64,7 @@
      }
  
      impl<'a> fmt::Display for Escape<'a> {
-@@ -2268,6 +2265,18 @@
+@@ -2268,6 +2284,18 @@
                      }
                  }
                  write!(f, "\"")?;

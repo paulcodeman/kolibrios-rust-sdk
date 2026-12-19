@@ -26,10 +26,6 @@ opt-level=1
 -C
 lto=off
 -C
-linker-flavor=ld.lld
--C
-linker=/hd0/1/KOSLD.KEX
--C
 link-arg=-T/hd0/1/RUSTAPP.LD
 -C
 link-arg=/hd0/1/ENTRY.O
@@ -47,7 +43,10 @@ allocator and final KEX are built and linked inside the guest. The
 compiler locates target libraries next to its executable in `SYSROOT`
 (or in `lib/rustlib` above a standard `bin` installation). An explicit
 `--sysroot` still overrides that default. The compiler requires a fresh output on the guest RAM disk, an explicit linker
-path and script, and a cooperative success report from that linker.
+script and startup object, and a cooperative success report from the linker.
+For the default native KolibriOS target linker, rustc finds the bundled
+`KOSLD.KEX` beside its own executable. An explicit `-Clinker` still takes
+precedence; the default lookup does not search the working directory or PATH.
 The compiler starts the matched KOSLD with ordinary std Command and
 checks the actual exit status. Rebuild compiler and linker together:
 older linkers do not understand the quoted job argument or retry a busy
