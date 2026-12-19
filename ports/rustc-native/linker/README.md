@@ -40,6 +40,10 @@ LLVM's GNU response tokenizer supports quoting, backslash escapes, and
 UTF-8 paths. KOSLD accepts one bounded response file (16 KiB) and validates
 its arguments before calling LLD; it does not expand nested `@files`.
 The original job formats continue to work with the new KOSLD.
+In the cooperative `-flavor gnu` compiler invocation only, omitting
+`-T` selects `RUSTAPP.LD` and `ENTRY.O` beside KOSLD. An explicit
+script retains the original inputs and must provide its own startup
+object. A legacy one-argument job still needs its explicit layout.
 
 The native compiler now sends a GNU response file to its companion KOSLD.
 Keep both executables from the same kit: older KOSLD versions do not accept

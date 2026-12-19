@@ -96,6 +96,33 @@ fn main() {
     assert!(output.stdout.is_empty() && output.stderr.is_empty());
     assert_eq!(check_kex(upstream), original);
     println!("KOSLD UPSTREAM RESPONSE ARGV: PASS");
+    let payload = "/hd0/1/PAYLOAD.O";
+    let automatic = "/tmp0/1/DEFAULT.KEX";
+    let response = "/tmp0/1/DEFAULT-RSP.KEX";
+    let no_layout = "/tmp0/1/NO-LAYOUT.KEX";
+    let output = Command::new(LINKER)
+        .env_clear().args(["-flavor", "gnu", "-o", automatic, payload])
+        .output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    let automatic_image = check_kex(automatic);
+    // A one-argument response is still an explicitly laid out manual job.
+    let opts = format!("-o\n{no_layout}\n{payload}\n");
+    fs::write(JOB, &opts).unwrap();
+    let no = Command::new(LINKER).env_clear().arg(&job).output().unwrap();
+    assert_eq!(no.status.code(), Some(1));
+    assert_eq!(no.stderr, b"KOSLD: INVALID JOB\n");
+    assert!(!Path::new(no_layout).exists());
+    // Same paths in the GNU compiler syntax, above the loader's argv limit.
+    let opts = format!("-o\n{response}\n{}\n{payload}\n", " ".repeat(260));
+    fs::write(JOB, &opts).unwrap();
+    let output = Command::new(LINKER)
+        .env_clear().args(["-flavor", "gnu", &job]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    assert_eq!(check_kex(response), automatic_image);
+    println!("KOSLD BUNDLED LAYOUT: PASS");
+
 
     // The usual short argv path uses the same real LLD, without a wrapper.
     let direct = "/tmp0/1/DIRECT.KEX";
@@ -150,6 +177,7 @@ fn main() {
     // a source of verdicts vulnerable to clipping or OCR substitutions.
     fs::write("/hd0/1/KOSLD.OK", concat!(
         "KOSLD UPSTREAM RESPONSE ARGV: PASS\n",
+        "KOSLD BUNDLED LAYOUT: PASS\n",
         "KOSLD DIRECT ARGV: PASS\n",
         "KOSLD LONG ARGV: PASS\n",
         "KOSLD STOCK: PASS\n",

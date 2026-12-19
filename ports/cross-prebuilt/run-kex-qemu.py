@@ -42,6 +42,7 @@ guest_name, expect = {
 }[case]
 kosld_expected = (
     b"KOSLD UPSTREAM RESPONSE ARGV: PASS\n"
+                      b"KOSLD BUNDLED LAYOUT: PASS\n"
     b"KOSLD DIRECT ARGV: PASS\n"
     b"KOSLD LONG ARGV: PASS\n"
     b"KOSLD STOCK: PASS\n"
@@ -88,7 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
         sp.run([t/"mcopy", "-i", vol, stream, "::project/work dir/stream.bin"], check=True)
     if case == "native-kosld":
         linker_fixture = Path(os.environ["KOS_LINKER_FIXTURE"]).resolve(strict=True)
-        for name in ("KOSLD.KEX", "KEX.LD", "obj O'Brien.o"):
+        for name in ("KOSLD.KEX", "KEX.LD", "obj O'Brien.o", "RUSTAPP.LD", "ENTRY.O", "PAYLOAD.O"):
             sp.run([t/"mcopy", "-i", vol, linker_fixture/name, f"::{name}"], check=True)
     if case == "csv-app":
         csv_app = Path(os.environ["KOS_CSV_APP"]).resolve(strict=True)

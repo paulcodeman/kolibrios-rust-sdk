@@ -33,7 +33,6 @@ printf '%s\n' "${shared[@]}" --crate-name minigrep --crate-type=rlib /hd0/1/MINI
     -o /tmp0/1/libminigrep.rlib > "$disk/MINILIB.ARG"
 printf '%s\n' "${shared[@]}" --crate-name minigrep_cli --extern minigrep=/tmp0/1/libminigrep.rlib \
     --emit=link \
-    -Clink-arg=-T/hd0/1/RUSTAPP.LD -Clink-arg=/hd0/1/ENTRY.O \
     /hd0/1/MINIMAIN.RS -o /tmp0/1/MINIGREP.KEX > "$disk/MINIMAIN.ARG"
 printf '%s\n' 'Only needle wins' 'UPPER NEEDLE must not print' \
     'Other line must not print' 'Another needle match' > "$disk/Текст с пробелами.txt"

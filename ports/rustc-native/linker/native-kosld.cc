@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <unistd.h>
 
 LLD_HAS_DRIVER(elf)
@@ -129,8 +130,9 @@ bool parseResponseJob(StringRef bytes, SmallVectorImpl<std::string> &fields) {
   return parseLinkArgs(argv, fields);
 }
 
-bool validateCompilerJob(ArrayRef<std::string> fields, raw_ostream &diagnostics) {
-  if (fields.size() < 4 || !absolutePath(fields[0]) ||
+bool prepareCompilerJob(SmallVectorImpl<std::string> &fields,
+                        raw_ostream &diagnostics, StringRef layoutDir) {
+  if (fields.size() < 2 || !absolutePath(fields[0]) ||
       !StringRef(fields[0]).ends_with_insensitive(".kex"))
     return false;
   unsigned scripts = 0, inputs = 0;
@@ -166,7 +168,34 @@ bool validateCompilerJob(ArrayRef<std::string> fields, raw_ostream &diagnostics)
       return false;
     }
   }
-  return scripts == 1 && inputs > 0;
+  if (inputs == 0 || scripts > 1)
+    return false;
+  if (scripts == 1)
+    return fields.size() >= 4; // Preserve the explicit-layout validation.
+  if (!absolutePath(layoutDir))
+    return false;
+
+  // Only the cooperative GNU LLD frontend supplies the executable's directory.
+  // Never synthesize paths from the current directory or from response operands.
+  auto script = layoutDir.str() + "/RUSTAPP.LD";
+  auto entry = layoutDir.str() + "/ENTRY.O";
+  if (!absolutePath(script) || !absolutePath(entry))
+    return false;
+  bool hasEntry = false;
+  for (size_t i = 1; i < fields.size(); ++i) {
+    StringRef a = fields[i];
+    if (a == "-L" || a == "-z" || a == "-m")
+      ++i; // The validated option operand is not an input object.
+    else if (a == entry)
+      hasEntry = true;
+  }
+  constexpr size_t MaxFields = 130; // Output slot + bounded GNU argument list.
+  if (fields.size() + (hasEntry ? 1 : 2) > MaxFields)
+    return false;
+  fields.push_back("-T" + script);
+  if (!hasEntry)
+    fields.push_back(std::move(entry));
+  return true;
 }
 
 bool validKex(StringRef bytes) {
@@ -238,7 +267,7 @@ static int link_parsed(ArrayRef<std::string> paths, bool compilerJob,
 // The KEX entry stub passes the loader's command-line field. This tool
 // accepts a single absolute job file path rather than invoking a shell.
 static int link_job(StringRef params, raw_ostream &diagnostics,
-                    PublishKex publish = nullptr) {
+                    PublishKex publish = nullptr, StringRef layoutDir = {}) {
   bool response = params.consume_front("@");
   if (!absolutePath(params))
     return fail(diagnostics, "KOSLD: EXPECT ABSOLUTE JOB PATH");
@@ -251,7 +280,9 @@ static int link_job(StringRef params, raw_ostream &diagnostics,
   bool parsed = response ? parseResponseJob(lines, paths)
                          : compilerJob ? parseCompilerJob(lines, paths)
                                        : parseJob(lines, paths);
-  if (!parsed || (compilerJob && !validateCompilerJob(paths, diagnostics)))
+  if (!parsed ||
+      (compilerJob && !prepareCompilerJob(paths, diagnostics,
+                                          response ? layoutDir : StringRef())))
     return fail(diagnostics, "KOSLD: INVALID JOB");
   // Ordinary cooperative response files use the same validated no-replace
   // RAM-volume publication as direct argv. Manual and status-only jobs
@@ -313,11 +344,14 @@ extern "C" int check_data(const char *params) {
 // The cooperative entry owns argument decoding and exit reporting. Keep KEX
 // validation and LLD diagnostics common to it and the legacy manual entry.
 using EmitDiagnostic = void (*)(const char *, size_t);
-extern "C" int kosld_link_job(const char *job, EmitDiagnostic emit,
-                              PublishKex publish) {
+extern "C" int kosld_link_job(const char *job, const char *layoutDir,
+                              EmitDiagnostic emit, PublishKex publish) {
   SmallVector<char, 256> bytes;
   raw_svector_ostream diagnostics(bytes);
-  const int result = job && emit && publish ? link_job(job, diagnostics, publish) : 1;
+  const int result = job && emit && publish
+                         ? link_job(job, diagnostics, publish,
+                                    layoutDir ? StringRef(layoutDir) : StringRef())
+                         : 1;
   if (!bytes.empty())
     emit(bytes.data(), bytes.size());
   return result;
@@ -325,7 +359,8 @@ extern "C" int kosld_link_job(const char *job, EmitDiagnostic emit,
 
 // Direct argv goes through the same parser and KEX validation as a GNU job.
 extern "C" int kosld_link_args(const char *const *argv, size_t count,
-                               EmitDiagnostic emit, PublishKex publish) {
+                               const char *layoutDir, EmitDiagnostic emit,
+                               PublishKex publish) {
   if (!argv || !emit || !publish || count > 131)
     return 1;
   SmallVector<char, 256> bytes;
@@ -333,7 +368,8 @@ extern "C" int kosld_link_args(const char *const *argv, size_t count,
   SmallVector<std::string, 8> paths;
   int result;
   if (!parseLinkArgs(ArrayRef<const char *>(argv, count), paths) ||
-      !validateCompilerJob(paths, diagnostics)) {
+      !prepareCompilerJob(paths, diagnostics,
+                          layoutDir ? StringRef(layoutDir) : StringRef())) {
     result = fail(diagnostics, "KOSLD: INVALID JOB");
   } else if (!StringRef(paths[0]).starts_with("/tmp0/1/")) {
     result = fail(diagnostics, "KOSLD: DIRECT OUTPUT REQUIRES /tmp0/1");

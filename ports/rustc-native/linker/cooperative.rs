@@ -9,12 +9,14 @@ use std::process::ExitCode;
 unsafe extern "C" {
     fn kosld_link_job(
         job: *const c_char,
+        layout_dir: *const c_char,
         emit: extern "C" fn(*const c_char, usize),
         publish: extern "C" fn(*const c_char, *const c_char, usize) -> bool,
     ) -> c_int;
     fn kosld_link_args(
         argv: *const *const c_char,
         count: usize,
+        layout_dir: *const c_char,
         emit: extern "C" fn(*const c_char, usize),
         publish: extern "C" fn(*const c_char, *const c_char, usize) -> bool,
     ) -> c_int;
@@ -63,10 +65,20 @@ fn main() -> ExitCode {
         eprintln!("KOSLD: NUL IN ARGUMENT");
         return ExitCode::FAILURE;
     };
-    // SAFETY: all arguments are NUL-terminated and remain live through the
-    // synchronous call. The pointer vector contains exactly argv.len() entries.
+    let layout_dir = match args.as_slice() {
+        [flag, flavor, ..] if flag.as_bytes() == b"-flavor" && flavor.as_bytes() == b"gnu" => {
+            std::env::current_exe().ok().and_then(|path| {
+                let dir = path.parent().filter(|dir| dir.is_absolute())?;
+                CString::new(dir.as_os_str().as_encoded_bytes()).ok()
+            })
+        }
+        _ => None,
+    };
+    let layout_dir_ptr = layout_dir.as_ref().map_or(std::ptr::null(), |dir| dir.as_ptr());
+    // SAFETY: all arguments and the optional directory are NUL-terminated and
+    // remain live through the synchronous call. argv has exactly args.len() entries.
     let code = match args.as_slice() {
-        [job] => unsafe { kosld_link_job(job.as_ptr(), emit_diagnostic, publish) },
+        [job] => unsafe { kosld_link_job(job.as_ptr(), std::ptr::null(), emit_diagnostic, publish) },
         // rustc's standard LLD launcher keeps "-flavor gnu" outside
         // the response file even after it retries an oversized command.
         [flag, flavor, job]
@@ -74,7 +86,7 @@ fn main() -> ExitCode {
                 && flavor.as_bytes() == b"gnu"
                 && job.as_bytes().starts_with(b"@") =>
         {
-            unsafe { kosld_link_job(job.as_ptr(), emit_diagnostic, publish) }
+            unsafe { kosld_link_job(job.as_ptr(), layout_dir_ptr, emit_diagnostic, publish) }
         }
         [] => {
             eprintln!("KOSLD: EXPECT JOB PATH OR LINKER ARGUMENTS");
@@ -82,7 +94,7 @@ fn main() -> ExitCode {
         }
         args => {
             let argv = args.iter().map(|arg| arg.as_ptr()).collect::<Vec<_>>();
-            unsafe { kosld_link_args(argv.as_ptr(), argv.len(), emit_diagnostic, publish) }
+            unsafe { kosld_link_args(argv.as_ptr(), argv.len(), layout_dir_ptr, emit_diagnostic, publish) }
         }
     };
     ExitCode::from(u8::try_from(code).unwrap_or(1))

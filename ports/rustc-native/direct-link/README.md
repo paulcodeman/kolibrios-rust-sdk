@@ -25,10 +25,6 @@ board to see the compiler's diagnostics and the application's output.
 opt-level=1
 -C
 lto=off
--C
-link-arg=-T/hd0/1/RUSTAPP.LD
--C
-link-arg=/hd0/1/ENTRY.O
 --emit=link
 --crate-name
 direct
@@ -42,11 +38,13 @@ prebuilt. The sample Rust source, object files, compiler-generated
 allocator and final KEX are built and linked inside the guest. The
 compiler locates target libraries next to its executable in `SYSROOT`
 (or in `lib/rustlib` above a standard `bin` installation). An explicit
-`--sysroot` still overrides that default. The compiler requires a fresh output on the guest RAM disk, an explicit linker
-script and startup object, and a cooperative success report from the linker.
-For the default native KolibriOS target linker, rustc finds the bundled
-`KOSLD.KEX` beside its own executable. An explicit `-Clinker` still takes
-precedence; the default lookup does not search the working directory or PATH.
+`--sysroot` still overrides that default. The compiler requires a fresh output on the guest RAM disk and a cooperative
+success report from the linker. The default native linker is the bundled
+`KOSLD.KEX` beside rustc; an explicit `-Clinker` still takes precedence.
+With the GNU LLD compiler invocation, KOSLD supplies `RUSTAPP.LD` and
+`ENTRY.O` from its own directory when no linker script is specified.
+Supply both a script and startup object to select a custom layout.
+Neither default lookup searches the working directory or PATH.
 The compiler starts the matched KOSLD with ordinary std Command and
 checks the actual exit status. Rebuild compiler and linker together:
 older linkers do not understand the quoted job argument or retry a busy

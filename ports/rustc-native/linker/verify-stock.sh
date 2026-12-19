@@ -16,6 +16,11 @@ ln -s "$work/staged/SYSROOT/LIB/RUSTLIB/$target/LIB" "$work/sysroot/lib/rustlib/
 cp "$kit/application.ld" "$work/KEX.LD"
 printf '.section .text.start,"ax"\n.globl _start\n_start:\nmov $-1,%%eax\nint $0x40\nud2\n' |
     as --32 -o "$work/obj O'Brien.o"
+# Keep the synthetic startup and test payload independent. The native archive
+# test separately uses the kit's real Rust startup object.
+cp "$work/KEX.LD" "$work/RUSTAPP.LD"
+cp "$work/obj O'Brien.o" "$work/ENTRY.O"
+printf '.section .rodata,"a"\n.byte 91\n' | as --32 -o "$work/PAYLOAD.O"
 RUSTC_BOOTSTRAP=1 "$bin/rustc" -Zunstable-options --target "$work/staged/$target.json" \
     --sysroot "$work/sysroot" --edition=2024 -C opt-level=1 -C link-arg=--oformat=binary \
     -C "link-arg=-T$work/KEX.LD" -C "link-arg=$work/staged/ENTRY.O" \
@@ -26,3 +31,5 @@ KOS_CAPTURE_SECONDS=120 KOS_KEX_CASE=native-kosld KOS_LINKER_FIXTURE="$work" \
 grep -Fx "KOSLD LONG ARGV: PASS" "$3/kosld-receipt.txt"
 grep -Fx "KOSLD DIRECT ARGV: PASS" "$3/kosld-receipt.txt"
 grep -Fx "KOSLD UPSTREAM RESPONSE ARGV: PASS" "$3/kosld-receipt.txt"
+
+grep -Fx "KOSLD BUNDLED LAYOUT: PASS" "$3/kosld-receipt.txt"
