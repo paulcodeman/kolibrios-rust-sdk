@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
     vol=f'{disk}@@{start*512}'
     sp.run([t/'mformat','-i',vol,'-F','-T',str(sectors),'::'],check=True)
     sp.run([t/'mcopy','-s','-i',vol,'-o',*sorted(product.iterdir()),'::'],check=True)
-    for name in (app_name,"MINIGREP.RLB","DONE.OK","ARCHIVE.OK","LLVM.OK","MISSING.ERR"):
+    for name in (app_name,"MINIGREP.RLB","DONE.OK","ARCHIVE.OK","LLVM.OK","SPEC.JSON","MISSING.ERR"):
         assert sp.run([t/'mtype','-i',vol,'::'+name],capture_output=True).returncode, name
     if mode == "missing-crate":
         negative=d/"MINIMAIN.ARG"
@@ -111,6 +111,8 @@ with tempfile.TemporaryDirectory(prefix='guest-minigrep-direct-', dir=os.environ
         assert fatal == b'GUEST NATIVE LLVM FATAL: PASS\n', fatal
         (out/'native-llvm-fatal-receipt.txt').write_bytes(fatal)
         print(fatal.decode("ascii").strip())
+        spec = sp.check_output([t/'mtype','-i',vol,'::SPEC.JSON'])
+        (out/'native-target-spec.json').write_bytes(spec)
 
 if mode == "dns-build" and outcome == b'GOOD':
     assert result.returncode == 0, result.stderr

@@ -3,8 +3,6 @@
 ___
 --print=file-names
 -Zunstable-options
---target
-/hd0/1/i686-unknown-kolibrios.json
 --sysroot
 /hd0/1/SYSROOT
 --crate-type
