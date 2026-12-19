@@ -42,7 +42,7 @@ for pair in mutex:mutex condvar:condvar thread_parking:parker rwlock:rwlock once
 done
 for name in lazy-futex deadline rw-once stack-registry command-relay; do
   cp -- "$tests/$name.rs" "$work/$name.rs"
-  "$rustc" -Zunstable-options --target "$work/staged/i686-unknown-kolibrios.json" \
+  RUST_TARGET_PATH="$work/staged" "$rustc" -Zunstable-options --target i686-unknown-kolibrios \
     --sysroot "$work/sysroot" --edition=2024 -A dead_code -C opt-level=1 \
     -C link-arg=--oformat=binary -C "link-arg=-T$work/staged/RUSTAPP.LD" \
     -C "link-arg=$work/staged/ENTRY.O" -C "link-arg=$work/worker.o" \
