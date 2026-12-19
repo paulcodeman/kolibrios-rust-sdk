@@ -56,15 +56,21 @@ unsafe extern "C" fn kolibri_start(path: *const u8, raw: *const u8, c_main: unsa
         path.to_vec()
     };
     let raw = unsafe { CStr::from_ptr(raw.cast()) }.to_bytes();
-    use crate::os::kolibrios::process::{report_exit, take_parent};
+    use crate::os::kolibrios::process::{StartupArgs, report_exit, take_parent};
     let Ok(raw) = take_parent(raw) else {
         println!("KOLIBRI STARTUP: invalid status parameters");
         return 2;
     };
-    let Ok(args) = parse::split_launcher_arguments(raw) else {
-        println!("KOLIBRI STARTUP: invalid launch arguments");
-        report_exit(2);
-        return 2;
+    let args = match raw {
+        StartupArgs::Wide(args) => args,
+        StartupArgs::Loader(raw) => match parse::split_launcher_arguments(raw) {
+            Ok(args) => args,
+            Err(_) => {
+                println!("KOLIBRI STARTUP: invalid launch arguments");
+                report_exit(2);
+                return 2;
+            }
+        },
     };
     let mut storage: Vec<Vec<u8>> = Vec::new();
     storage.push(path);

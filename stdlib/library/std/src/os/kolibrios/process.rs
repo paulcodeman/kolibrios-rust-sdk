@@ -21,6 +21,9 @@ const CONTEXT_PREFIX: &[u8] = b"--spawn-v2=";
 const CONTEXT_REQUEST: u32 = u32::from_le_bytes(*b"KREQ");
 const CONTEXT_ERROR: u32 = u32::from_le_bytes(*b"KCER");
 const CONTEXT_DATA: u32 = u32::from_le_bytes(*b"KCTX");
+const WIDE_SELECTOR: &str = "--sdk-argv-v3-test";
+const WIDE_REQUEST: u32 = u32::from_le_bytes(*b"KARQ");
+const WIDE_DATA: u32 = u32::from_le_bytes(*b"KARG");
 const READY: u32 = u32::from_le_bytes(*b"KRDY");
 const CREDIT: u32 = u32::from_le_bytes(*b"KCRD");
 const WINDOW: usize = 16 * 1024;
@@ -111,7 +114,12 @@ fn invalid(message: &'static str) -> io::Error {
     io::Error::new(ErrorKind::InvalidInput, message)
 }
 
-pub(crate) fn take_parent(raw: &[u8]) -> io::Result<&[u8]> {
+pub(crate) enum StartupArgs<'a> {
+    Loader(&'a [u8]),
+    Wide(Vec<Vec<u8>>),
+}
+
+pub(crate) fn take_parent(raw: &[u8]) -> io::Result<StartupArgs<'_>> {
     let (rest, capture, handshake, context) = if let Some(rest) = raw.strip_prefix(CONTEXT_PREFIX) {
         (rest, false, true, true)
     } else if let Some(rest) = raw.strip_prefix(PIPE_PREFIX) {
@@ -121,7 +129,7 @@ pub(crate) fn take_parent(raw: &[u8]) -> io::Result<&[u8]> {
     } else if let Some(rest) = raw.strip_prefix(PREFIX) {
         (rest, false, false, false)
     } else {
-        return Ok(raw);
+        return Ok(StartupArgs::Loader(raw));
     };
     let (pid, args) = rest.split_at_checked(8).ok_or_else(|| invalid("invalid status parent"))?;
     if !pid.iter().all(u8::is_ascii_hexdigit) {
@@ -148,13 +156,27 @@ pub(crate) fn take_parent(raw: &[u8]) -> io::Result<&[u8]> {
     } else {
         args.strip_prefix(b" ").ok_or_else(|| invalid("invalid status parent separator"))?
     };
+    let wide = context && args == WIDE_SELECTOR.as_bytes();
+    let mut startup = StartupArgs::Loader(args);
     let _ = COMPLETE_TO.set(Parent { pid, capture, pipes });
     if handshake {
         {
             let _guard = lock_inbox()?;
             init_inbox()?;
         }
-        if context && let Err(error) = receive_context(pid, pipes) {
+        let received = if context {
+            receive_context(pid, pipes, wide).and_then(|bytes| {
+                if wide {
+                    startup = StartupArgs::Wide(context::install_wide(&bytes)?);
+                    Ok(())
+                } else {
+                    context::install(&bytes)
+                }
+            })
+        } else {
+            Ok(())
+        };
+        if let Err(error) = received {
             let mut packet = [0; 8];
             packet[..4].copy_from_slice(&CONTEXT_ERROR.to_le_bytes());
             packet[4..].copy_from_slice(&context::report_kind(error.kind()).to_le_bytes());
@@ -166,12 +188,12 @@ pub(crate) fn take_parent(raw: &[u8]) -> io::Result<&[u8]> {
         ready[4..].copy_from_slice(&u32::from(pipes).to_le_bytes());
         send_packet(pid, &ready)?;
     }
-    Ok(args)
+    Ok(startup)
 }
 
-fn receive_context(parent: u32, pipes: u8) -> io::Result<()> {
+fn receive_context(parent: u32, pipes: u8, wide: bool) -> io::Result<Vec<u8>> {
     let mut request = [0; 8];
-    request[..4].copy_from_slice(&CONTEXT_REQUEST.to_le_bytes());
+    request[..4].copy_from_slice(&(if wide { WIDE_REQUEST } else { CONTEXT_REQUEST }).to_le_bytes());
     request[4..].copy_from_slice(&u32::from(pipes).to_le_bytes());
     send_packet(parent, &request)?;
     let mut config = None;
@@ -184,11 +206,11 @@ fn receive_context(parent: u32, pipes: u8) -> io::Result<()> {
                 if sender != parent {
                     return Ok(());
                 }
-                let [CONTEXT_DATA, size, payload @ ..] = packet else {
+                let [tag, size, payload @ ..] = packet else {
                     return Err(invalid("invalid KolibriOS launch context frame"));
                 };
                 let size = *size as usize;
-                if config.is_some() || size > context::MAX || size.div_ceil(4) != payload.len() {
+                if *tag != (if wide { WIDE_DATA } else { CONTEXT_DATA }) || config.is_some() || size > context::MAX || size.div_ceil(4) != payload.len() {
                     return Err(invalid("invalid KolibriOS launch context frame"));
                 }
                 let mut bytes = payload.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<_>>();
@@ -198,7 +220,7 @@ fn receive_context(parent: u32, pipes: u8) -> io::Result<()> {
             })?;
         }
         if let Some(bytes) = config {
-            return context::install(&bytes);
+            return Ok(bytes);
         }
         if finished(parent) {
             break;
@@ -208,9 +230,9 @@ fn receive_context(parent: u32, pipes: u8) -> io::Result<()> {
     Err(io::Error::new(ErrorKind::TimedOut, "child did not receive launch context"))
 }
 
-fn send_context(child: u32, bytes: &[u8]) -> io::Result<()> {
+fn send_context(child: u32, bytes: &[u8], wide: bool) -> io::Result<()> {
     let mut packet = Vec::with_capacity(8 + bytes.len().next_multiple_of(4));
-    packet.extend_from_slice(&CONTEXT_DATA.to_le_bytes());
+    packet.extend_from_slice(&(if wide { WIDE_DATA } else { CONTEXT_DATA }).to_le_bytes());
     packet.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
     packet.extend_from_slice(bytes);
     packet.resize(8 + bytes.len().next_multiple_of(4), 0);
@@ -302,6 +324,39 @@ pub fn run_capture_kex(program: &str, payload: &str) -> io::Result<CapturedOutpu
         dest.extend_from_slice(bytes);
         Ok(())
     })?;
+    Ok(CapturedOutput { code, stdout, stderr })
+}
+
+/// Private fixture only. Caller controls both installed executable images.
+pub fn run_wide_fixture(program: &str, args: &[&str], env: BTreeMap<crate::ffi::OsString, crate::ffi::OsString>) -> io::Result<CapturedOutput> {
+    let ctx = context::encode(None, env)?.unwrap_or_default();
+    let frame = context::encode_wide(&ctx, args)?;
+    run_raw_wide_fixture(program, &frame)
+}
+
+/// Private negative-test shim, never used by Command.
+pub fn run_raw_wide_fixture(program: &str, frame: &[u8]) -> io::Result<CapturedOutput> {
+    let mut handle = WaitHandle::start_inner(program, WIDE_SELECTOR, 3, Some(frame), true)?;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let out = ChildPipe::new(handle.id(), 0);
+    let err = ChildPipe::new(handle.id(), 1);
+    pump_pipes(&out, &err, |stream, bytes, _| {
+        if stdout.len() + stderr.len() + bytes.len() > CAPACITY {
+            return Err(io::Error::other("child output exceeds capture limit"));
+        }
+        let dest = match stream {
+            CapturedStream::Stdout => &mut stdout,
+            CapturedStream::Stderr => &mut stderr,
+        };
+        dest.extend_from_slice(bytes);
+        Ok(())
+    })?;
+    let code = loop {
+        if let Some(code) = handle.try_wait()? {
+            break code;
+        }
+        sleep_tick();
+    };
     Ok(CapturedOutput { code, stdout, stderr })
 }
 
@@ -504,6 +559,7 @@ struct PipeState {
 struct WaitState {
     pipes: [Option<PipeState>; 2],
     requested: u8,
+    wide: bool,
     context_pending: bool,
     context_requested: bool,
     context_error: Option<ErrorKind>,
@@ -521,7 +577,7 @@ impl WaitState {
             return;
         }
         match packet {
-            [CONTEXT_REQUEST, mask] if self.context_pending && !self.context_requested
+            [tag @ (CONTEXT_REQUEST | WIDE_REQUEST), mask] if (*tag == WIDE_REQUEST) == self.wide && self.context_pending && !self.context_requested
                 && *mask == u32::from(self.requested) =>
             {
                 self.context_requested = true;
@@ -594,6 +650,10 @@ pub(crate) struct WaitHandle {
 
 impl WaitHandle {
     pub(crate) fn start(program: &str, payload: &str, pipes: u8, context: Option<&[u8]>) -> io::Result<Self> {
+        Self::start_inner(program, payload, pipes, context, false)
+    }
+
+    fn start_inner(program: &str, payload: &str, pipes: u8, context: Option<&[u8]>, wide: bool) -> io::Result<Self> {
         let pid = {
             let _locked = lock_inbox()?;
             init_inbox()?;
@@ -605,6 +665,7 @@ impl WaitHandle {
             children.insert(pid, WaitState {
                 pipes: crate::array::from_fn(|ch| (pipes & (1 << ch) != 0).then(PipeState::default)),
                 requested: pipes,
+                wide,
                 context_pending: context.is_some(),
                 context_requested: false,
                 context_error: None,
@@ -616,7 +677,7 @@ impl WaitHandle {
             });
             pid
         };
-        if (pipes != 0 || context.is_some()) && let Err(error) = Self::await_pipes(pid, context) {
+        if (pipes != 0 || context.is_some()) && let Err(error) = Self::await_pipes(pid, context, wide) {
             CHILDREN.lock().unwrap().remove(&pid);
             // Do not retain orphaned output buffers after a failed handshake.
             return Err(error);
@@ -624,7 +685,7 @@ impl WaitHandle {
         Ok(Self { pid, result: None })
     }
 
-    fn await_pipes(pid: u32, mut context: Option<&[u8]>) -> io::Result<()> {
+    fn await_pipes(pid: u32, mut context: Option<&[u8]>, wide: bool) -> io::Result<()> {
         // The child's receiver must exist before we hand out a pipe
         // that the caller can immediately drop.
         for _ in 0..3000 {
@@ -656,7 +717,7 @@ impl WaitHandle {
                     }
                 };
                 if let Some(bytes) = send {
-                    send_context(pid, bytes)?;
+                    send_context(pid, bytes, wide)?;
                 }
             }
             sleep_tick();

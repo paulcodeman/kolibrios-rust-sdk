@@ -75,7 +75,12 @@ fn read_field<'a>(input: &mut &'a [u8]) -> io::Result<&'a [u8]> {
     Ok(bytes)
 }
 
-pub(crate) fn install(mut bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn install(bytes: &[u8]) -> io::Result<()> {
+    let (dir, env) = decode(bytes)?;
+    apply(dir, env)
+}
+
+fn decode(mut bytes: &[u8]) -> io::Result<(&str, BTreeMap<OsString, OsString>)> {
     if bytes.len() > MAX {
         return Err(invalid());
     }
@@ -94,9 +99,46 @@ pub(crate) fn install(mut bytes: &[u8]) -> io::Result<()> {
             return Err(invalid());
         }
     }
+    Ok((dir, env))
+}
+
+fn apply(dir: &str, env: BTreeMap<OsString, OsString>) -> io::Result<()> {
     if !dir.is_empty() {
         sys::paths::chdir(Path::new(dir))?;
     }
     sys::env::install_child_env(env);
     Ok(())
+}
+
+pub(crate) fn encode_wide(ctx: &[u8], args: &[&str]) -> io::Result<Vec<u8>> {
+    if ctx.len() > MAX - 4 || args.len() > (MAX - 4) / 2 {
+        return Err(invalid());
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(&(ctx.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(args.len() as u16).to_le_bytes());
+    out.extend_from_slice(ctx);
+    for arg in args {
+        write_field(&mut out, arg.as_bytes())?;
+    }
+    Ok(out)
+}
+
+pub(crate) fn install_wide(bytes: &[u8]) -> io::Result<Vec<Vec<u8>>> {
+    if bytes.len() > MAX { return Err(invalid()); }
+    let (header, bytes) = bytes.split_at_checked(4).ok_or_else(invalid)?;
+    let len = u16::from_le_bytes([header[0], header[1]]) as usize;
+    let count = u16::from_le_bytes([header[2], header[3]]) as usize;
+    let (ctx, mut args) = bytes.split_at_checked(len).ok_or_else(invalid)?;
+    if count > args.len() / 2 { return Err(invalid()); }
+    let decoded = if ctx.is_empty() { None } else { Some(decode(ctx)?) };
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let arg = read_field(&mut args)?;
+        crate::str::from_utf8(arg).map_err(|_| invalid())?;
+        out.push(arg.to_vec());
+    }
+    if !args.is_empty() { return Err(invalid()); }
+    if let Some((dir, env)) = decoded { apply(dir, env)?; }
+    Ok(out)
 }
